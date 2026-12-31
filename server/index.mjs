@@ -1,8 +1,9 @@
 import { createServer } from 'node:http'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join, resolve, extname } from 'node:path'
-import { spawn } from 'node:child_process'
+import { openBrowser, parsePort } from '../scripts/launch.mjs'
 import { createStore, check, Problem, defaultHome } from './store.mjs'
 import { getSkills, context, connected, runAgent } from './agent.mjs'
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
@@ -23,7 +24,7 @@ async function json(req) {
     parts.push(chunk)
   }
   try {
-    const d = JSON.parse(Buffer.concat(parts).toString())
+    const d = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(parts)))
     if (d && typeof d === 'object') return d
   } catch {}
   throw new Problem('올바른 JSON 데이터가 아닙니다.')
@@ -66,10 +67,13 @@ export function app({ store = createStore(), agent = runAgent, login = connected
         const body = await json(req)
         const wid = body.workspace
         switch (path) {
-          case '/api/init':
-            return send({ workspaces: store.list(), skills: getSkills().map(({ rules, ...s }) => s) })
+          case '/api/init': {
+            const warnings = []
+            const skills = getSkills(warnings).map(({ rules, ...s }) => s)
+            return send({ workspaces: store.list(), skills, warnings })
+          }
           case '/api/status':
-            return send({ connected: login() })
+            return send({ connected: await login() })
           case '/api/read':
             return send(store.read(wid))
           case '/api/create':
@@ -85,11 +89,20 @@ export function app({ store = createStore(), agent = runAgent, login = connected
           case '/api/context':
           case '/api/run': {
             const ctx = context(store.read(wid), body)
+            // Bind approval to the exact skill, request, destination and excerpts.
+            // An on-disk edit can change the text without changing the revision ID.
+            const reviewId = createHash('sha256')
+              .update(JSON.stringify([wid, ctx.skill, ctx.question, ctx.target?.id, ctx.sources]))
+              .digest('hex')
             const sources = ctx.sources.map(({ body, ...s }) => ({ ...s, length: body.length }))
-            if (path === '/api/context') return send({ sources })
+            if (path === '/api/context')
+              return send({
+                reviewId,
+                sources: sources.map((s, i) => ({ ...s, excerpt: ctx.sources[i].body })),
+              })
             check(
-              Array.isArray(body.preview) && JSON.stringify(body.preview) === JSON.stringify(sources),
-              '참고 자료가 변경되었습니다. 다시 확인하세요.',
+              body.reviewId === reviewId,
+              '요청 또는 참고 자료가 변경되었습니다. 다시 확인하세요.',
               409,
             )
             check(!active.has(wid), '이 위키에 진행 중인 요청이 있습니다.', 409)
@@ -118,6 +131,7 @@ export function app({ store = createStore(), agent = runAgent, login = connected
         404,
       )
       res.setHeader('Content-Type', mime[extname(name)])
+      if (name === 'index.html') res.setHeader('X-GM-LLM-Wiki-App', '1')
       res.end(readFileSync(join(dist, name)))
     } catch (e) {
       if (!res.headersSent && !res.destroyed)
@@ -132,12 +146,12 @@ export function app({ store = createStore(), agent = runAgent, login = connected
   })
 }
 export function start() {
+  const port = parsePort(process.env.PORT)
   const server = app()
-  const port = Number(process.env.PORT || 4317)
   server.on('error', (e) => {
     console.error(
       e.code === 'EADDRINUSE'
-        ? '이미 실행 중입니다. http://127.0.0.1:' + port + ' 을 열거나 PORT를 바꾸세요.'
+        ? '포트 ' + port + '을 사용할 수 없습니다. 실행 중인 프로그램을 확인하거나 PORT를 바꾸세요.'
         : e.message,
     )
     process.exitCode = 1
@@ -145,15 +159,7 @@ export function start() {
   server.listen(port, '127.0.0.1', () => {
     const url = 'http://127.0.0.1:' + server.address().port
     console.log('gm-llm-wiki  ' + url + '\n데이터  ' + defaultHome + '\n종료  Ctrl+C')
-    if (process.argv.includes('--open')) {
-      const [cmd, ...args] =
-        process.platform === 'win32'
-          ? ['rundll32', 'url.dll,FileProtocolHandler', url]
-          : [process.platform === 'darwin' ? 'open' : 'xdg-open', url]
-      spawn(cmd, args, { detached: true, stdio: 'ignore' })
-        .on('error', () => console.log(url))
-        .unref()
-    }
+    if (process.argv.includes('--open')) openBrowser(url)
   })
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) start()

@@ -11,7 +11,7 @@ import {
   ScanSearch,
   Sparkles,
 } from 'lucide-react'
-import { blank, type Doc, type Draft } from './core'
+import { blank, type Draft } from './core'
 export const actions = [
   { id: 'wiki-query', icon: MessagesSquare, tip: '선택한 자료에서 근거 찾기' },
   { id: 'wiki-ingest', icon: Layers, tip: '자료를 한 편의 문서로 정리' },
@@ -89,17 +89,7 @@ export function shortDate(s: string) {
     day: 'numeric',
   })
 }
-export function snippet(d: Doc, q: string) {
-  const text = d.body
-    .slice(0, 80000)
-    .replace(/\[\[?\d+\]?\]\(#source-[^)]+\)/g, '')
-    .replace(/[#*_>\x60\n]/g, ' ')
-    .replace(/- \[[ x]\]/gi, '·')
-    .replace(/\s+/g, ' ')
-    .trim()
-  const i = q.trim() ? text.toLowerCase().indexOf(q.toLowerCase().trim().split(/\s+/)[0]) : -1
-  return (i > 26 ? '…' : '') + text.slice(Math.max(0, i - 26), Math.max(i, 0) + 120)
-}
+export { snippet } from './search'
 export const sampleName = '예제 · 개발팀 온보딩'
 export function example() {
   const rows: [string, string, string[], number[]][] = [

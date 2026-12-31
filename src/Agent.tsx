@@ -20,7 +20,7 @@ import {
   Link2,
   ArrowUpRight,
 } from 'lucide-react'
-import { diffLines } from 'diff'
+import { citeMarkdown } from './citations'
 import {
   api,
   blank,
@@ -35,7 +35,10 @@ import {
   type Wiki,
 } from './core'
 import { skillMeta } from './catalog'
-import { Prose } from './Editor'
+import { Changes, Prose } from './Editor'
+
+type Review = { reviewId: string; sources: Source[] }
+export type RequestState = 'idle' | 'prompt' | 'busy' | 'answer'
 
 type Props = {
   wiki: Wiki
@@ -47,7 +50,7 @@ type Props = {
   settings: () => void
   bring: () => void
   close: () => void
-  pending: (v: boolean) => void
+  pending: (v: RequestState) => void
   currentDoc?: Doc
   notify: (s: string) => void
 }
@@ -66,7 +69,7 @@ export function Agent({
   currentDoc,
   notify,
 }: Props) {
-  const [id, setId] = useState(job.skill)
+  const [id, setId] = useState(skills.some((s) => s.id === job.skill) ? job.skill : skills[0].id)
   const skill = skills.find((s) => s.id === id) || skills[0],
     draft = skill.mode === 'draft'
   const docs = wiki.docs.filter((d) => !d.trashed)
@@ -76,7 +79,8 @@ export function Agent({
   const [ids, setIds] = useState(job.ids),
     [target, setTarget] = useState(job.target || '')
   const [filter, setFilter] = useState(''),
-    [preview, setPreview] = useState<Source[] | null>(null)
+    [review, setReview] = useState<Review | null>(null)
+  const preview = review?.sources
   const [result, setResult] = useState<Result | null>(null),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
@@ -84,6 +88,15 @@ export function Agent({
     [menu, setMenu] = useState(false),
     [diff, setDiff] = useState(false)
   const [source, setSource] = useState(0)
+  const custom = question.trim() && question !== (skill.id === 'wiki-query' ? '' : skill.placeholder)
+  const requestState: RequestState = busy
+    ? 'busy'
+    : result
+      ? 'answer'
+      : custom || review
+        ? 'prompt'
+        : 'idle'
+  useEffect(() => pending(requestState), [pending, requestState])
   const cancel = useRef<AbortController | null>(null),
     input = useRef<HTMLTextAreaElement>(null),
     scroll = useRef<HTMLDivElement>(null)
@@ -91,8 +104,19 @@ export function Agent({
     used = preview?.find((s) => s.n === source),
     cited = docs.find((d) => d.id === used?.id)
   const selected = ids.map((k) => docs.find((d) => d.id === k)).filter((d): d is Doc => !!d)
-  const contextDocs = preview?.map((s) => docs.find((d) => d.id === s.id && d.rev === s.rev)) || []
+  const contextDocs =
+    preview?.map((s) =>
+      docs.find((d) => d.id === s.id && d.rev === s.rev && d.bodyHash === s.bodyHash),
+    ) || []
   const stale = preview && contextDocs.some((d) => !d)
+  useEffect(() => {
+    if (busy || review) return
+    if (selected.length !== ids.length || (target && !current)) {
+      setIds(selected.map((d) => d.id))
+      if (!current) setTarget('')
+      setError('휴지통에 있는 문서를 제외했습니다. 참고 자료와 저장 방식을 확인하세요.')
+    }
+  }, [wiki, busy, review, ids, target])
   const [explicit, setExplicit] = useState(!!job.ids.length || !!job.question)
   const welcome = !explicit && id === 'wiki-query' && !ids.length
   const didStart = useRef(false)
@@ -105,7 +129,7 @@ export function Agent({
     didStart.current = true
   }, [])
   function reset() {
-    setPreview(null)
+    setReview(null)
     setError('')
     setSource(0)
     setResult(null)
@@ -113,14 +137,15 @@ export function Agent({
     setMenu(false)
     setPicking(false)
     setFilter('')
-    pending(false)
   }
   function choose(s: Skill, clean = false) {
+    if (busy) return
     if (result && !confirm('저장하지 않은 AI 답변을 지우고 시작할까요?')) return
+    if (clean && !result && custom && !confirm('작성한 요청을 지우고 새로 시작할까요?')) return
     reset()
     setExplicit(!clean)
     setId(s.id)
-    setQuestion(s.id === 'wiki-query' ? (clean || id !== 'wiki-query' ? '' : question) : s.placeholder)
+    setQuestion(!clean && custom ? question : s.id === 'wiki-query' ? '' : s.placeholder)
     setTarget('')
     if (clean) setIds([])
     if (!clean && !ids.length && currentDoc && !currentDoc.trashed) setIds([currentDoc.id])
@@ -148,22 +173,39 @@ export function Agent({
     const c = (cancel.current = new AbortController())
     const payload = { workspace: wiki.id, skill: skill.id, question, ids, target }
     try {
-      if (!preview) {
-        const { sources } = await api<{ sources: Source[] }>('context', payload, c.signal)
-        if (sources.some((s) => docs.find((d) => d.id === s.id)?.rev !== s.rev))
+      if (!review) {
+        const next = await api<Review>('context', payload, c.signal)
+        if (!next.reviewId) throw Error('앱을 다시 실행하고 새로고침하세요.')
+        if (
+          next.sources.some((s) => {
+            const d = docs.find((d) => d.id === s.id)
+            const start = s.offset ?? 0
+            return (
+              !d ||
+              d.rev !== s.rev ||
+              d.bodyHash !== s.bodyHash ||
+              d.body.slice(start, start + s.length) !== s.excerpt
+            )
+          })
+        )
           throw Error('다른 창에서 수정된 자료가 있습니다. 새로고침 후 다시 시도하세요.')
-        if (!c.signal.aborted) setPreview(sources)
+        if (!c.signal.aborted) setReview(next)
       } else {
-        const { result } = await api<{ result: Result }>('run', { ...payload, preview }, c.signal)
+        const { result } = await api<{ result: Result }>(
+          'run',
+          { ...payload, reviewId: review.reviewId },
+          c.signal,
+        )
         if (!c.signal.aborted) {
           setResult(result)
-          pending(true)
+          setSource(0)
         }
       }
     } catch (e) {
       if (!c.signal.aborted) {
         setError(err(e))
-        setPreview(null)
+        setReview(null)
+        setSource(0)
       }
     } finally {
       setBusy(false)
@@ -171,11 +213,9 @@ export function Agent({
   }
   function apply() {
     if (!result || !preview || stale) return
-    const body = result.body.replace(/\[(\d+)\](?!\()/g, (full, n) => {
-      const ref = preview[Number(n) - 1]
-      return ref && ref.id !== target
-        ? full.replace('[', '[[').replace(']', ']](#source-' + ref.id + ')')
-        : full
+    const body = citeMarkdown(result.body, (n) => {
+      const ref = preview[n - 1]
+      return ref && ref.id !== target ? '[[' + n + ']](#source-' + ref.id + ')' : undefined
     })
     edit({
       ...blank(),
@@ -183,6 +223,9 @@ export function Agent({
       ...result,
       body,
       title: current?.title || result.title,
+      evidence: preview
+        .filter((s) => s.id !== target)
+        .map(({ id, rev, bodyHash }) => ({ id, rev, bodyHash })),
       tags: [...new Set([...(current?.tags || []), ...result.tags])].slice(0, 15),
       refs: [...new Set([...(current?.refs || []), ...preview.map((s) => s.id)])].filter(
         (i) => i !== target,
@@ -239,7 +282,7 @@ export function Agent({
           </button>
         </div>
       </div>
-      <div className="agent-body" ref={scroll}>
+      <div className="agent-body" ref={scroll} aria-busy={busy} inert={busy && !preview}>
         {picking ? (
           <section>
             <div className="line">
@@ -293,12 +336,18 @@ export function Agent({
             <h3 className="source-title">
               [{used.n}] {used.title}
             </h3>
-            {cited && cited.rev === used.rev ? (
+            {cited && cited.rev === used.rev && cited.bodyHash === used.bodyHash ? (
               <>
                 <button className="link" onClick={() => open(cited)}>
                   문서 열기 <ArrowUpRight />
                 </button>
-                <pre className="raw">{cited.body.slice(0, used.length)}</pre>
+                {used.truncated && (
+                  <p className="hint">
+                    발췌 범위 · {((used.offset ?? 0) + 1).toLocaleString()}~
+                    {((used.offset ?? 0) + used.length).toLocaleString()}자
+                  </p>
+                )}
+                <pre className="raw">{used.excerpt}</pre>
               </>
             ) : (
               <p>자료가 변경되었습니다. 다시 확인해 주세요.</p>
@@ -316,14 +365,7 @@ export function Agent({
                   </button>
                 )}
                 {current && diff ? (
-                  <div className="diff">
-                    {diffLines(current.body, result.body).map((part, i) => (
-                      <div key={i} className={part.added ? 'add' : part.removed ? 'del' : ''}>
-                        {part.added ? '+ ' : part.removed ? '− ' : ''}
-                        {part.value}
-                      </div>
-                    ))}
-                  </div>
+                  <Changes before={current.body} after={result.body} />
                 ) : (
                   <Prose body={result.body} cite={setSource} total={preview.length} />
                 )}
@@ -473,7 +515,7 @@ export function Agent({
         ) : busy ? (
           <button className="outline full" onClick={() => cancel.current?.abort()}>
             <X />
-            요청 중단
+            {preview ? '요청 중단' : '자료 검색 중단'}
           </button>
         ) : preview ? (
           <div className="row">

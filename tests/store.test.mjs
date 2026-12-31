@@ -106,7 +106,7 @@ test('retrieval selects only live pages in this workspace and respects explicit 
   const job = { question: '정산은 언제?', skill: 'wiki-query', ids: [] }
   const ctx = context(s.read(id), job)
   assert.equal(ctx.sources[0].id, a.id)
-  assert.equal(ctx.sources.length, 2)
+  assert.equal(ctx.sources.length, 1)
   assert.doesNotMatch(promptFor(ctx), /누출되면|휴지통/)
   assert.throws(() => context(s.read(id), { ...job, ids: [foreign.id] }))
   assert.throws(() => context(s.read(id), { ...job, ids: [c.id] }))
@@ -142,14 +142,16 @@ test('loopback API previews inputs and requires confirmation before agent call, 
   assert.equal((await post('read', {}, { Origin: 'https://invalid.example' })).status, 403)
   assert.equal((await post('read', {}, { 'X-GM-LLM-Wiki': '0' })).status, 403)
   assert.equal((await post('run', args)).status, 409)
-  const preview = (await (await post('context', args)).json()).sources
+  const { sources, reviewId } = await (await post('context', args)).json()
+  assert.equal(sources[0].excerpt, '본문')
+  assert.equal((await post('run', { ...args, reviewId, question: '다른 요청' })).status, 409)
   assert.equal(calls, 0)
-  const output = await (await post('run', { ...args, preview })).json()
+  const output = await (await post('run', { ...args, reviewId })).json()
   assert.equal(output.result.body, '본문')
   assert.equal(calls, 1)
   assert.equal(store.read(workspace).docs.length, 1)
   store.change(workspace, [{ ...one, body: '수정' }])
-  assert.equal((await post('run', { ...args, preview })).status, 409)
+  assert.equal((await post('run', { ...args, reviewId })).status, 409)
   assert.equal(calls, 1)
 })
 

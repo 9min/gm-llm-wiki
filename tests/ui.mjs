@@ -73,7 +73,7 @@ try {
   await page.locator('.node-info .link').click()
   await heading('결제팀 온보딩 가이드')
   await page.keyboard.press('Control+k')
-  await textField('문서 검색').fill('첫 주 인수인계')
+  await page.getByRole('combobox', { name: '문서 검색' }).fill('첫 주 인수인계')
   await page.keyboard.press('Enter')
   await heading('첫 주 인수인계.md')
   await click('워크스페이스 선택')
@@ -145,13 +145,11 @@ try {
   const data = JSON.parse(readFileSync(await backup.path(), 'utf8'))
   assert.equal(data.workspaces[0].docs.length, 2)
   data.format = 'folio-wiki'
-  await page
-    .locator('input[accept=".json"]')
-    .setInputFiles({
-      name: 'test.folio.json',
-      mimeType: 'application/json',
-      buffer: Buffer.from(JSON.stringify(data)),
-    })
+  await page.locator('input[accept=".json"]').setInputFiles({
+    name: 'test.folio.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(data)),
+  })
   await heading('개인 위키 (복원 1)')
   console.log('✓ bulk selection, view modes, theme, backup and legacy restore')
   for (const width of [1100, 768, 390, 320]) {

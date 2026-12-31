@@ -10,7 +10,7 @@ import {
 } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { homedir } from 'node:os'
-import { randomUUID as uuid } from 'node:crypto'
+import { createHash, randomUUID as uuid } from 'node:crypto'
 
 // Keep existing libraries in place across the rename.
 export function resolveHome(home, env) {
@@ -33,7 +33,11 @@ export function check(ok, message, status) {
 }
 export function text(value, max = 150) {
   check(
-    typeof value === 'string' && value.trim() && value.length <= max && !/[\x00-\x1f]/.test(value),
+    typeof value === 'string' &&
+      value.trim() &&
+      value.length <= max &&
+      value.isWellFormed() &&
+      !/[\x00-\x1f]/.test(value),
     '이름이나 제목을 확인하세요. 최대 ' + max + '자까지 가능합니다.',
   )
   return value.trim()
@@ -44,27 +48,47 @@ function id(s) {
 }
 function date(s) {
   check(
-    typeof s === 'string' && s.length === 24 && Number.isFinite(Date.parse(s)),
+    typeof s === 'string' &&
+      s.length === 24 &&
+      Number.isFinite(Date.parse(s)) &&
+      new Date(s).toISOString() === s,
     '날짜를 확인하세요.',
   )
   return s
 }
 const now = () => new Date().toISOString()
-const safeRead = (p) => {
-  check(lstatSync(p).isFile(), '일반 파일만 읽을 수 있습니다.')
-  return readFileSync(p, 'utf8')
+const maxBodyBytes = 1024 * 1024
+// Preserve the original BOM and reject damaged bytes instead of silently replacing them.
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+const safeRead = (p, limit = Infinity) => {
+  const stat = lstatSync(p)
+  check(stat.isFile() && stat.size <= limit, '파일 형식이나 크기를 확인하세요.')
+  return utf8.decode(readFileSync(p))
+}
+function discard(path) {
+  try {
+    rmSync(path, { force: true })
+  } catch {
+    // A cleanup error must not mask the outcome of the manifest commit.
+  }
 }
 function atomic(path, data) {
   const tmp = path + '.' + uuid() + '.tmp'
   try {
     writeFileSync(tmp, data, { flag: 'wx', mode: 0o600, flush: true })
     renameSync(tmp, path)
-  } finally {
-    rmSync(tmp, { force: true })
+  } catch (error) {
+    discard(tmp)
+    throw error
   }
 }
 function metadata(doc) {
-  check(['wiki', 'raw'].includes(doc.kind), '문서 구분을 확인하세요.')
+  check(['wiki', 'raw'].includes(doc?.kind), '문서 구분을 확인하세요.')
+  check(
+    (doc.starred === undefined || typeof doc.starred === 'boolean') &&
+      (doc.trashed === undefined || typeof doc.trashed === 'boolean'),
+    '즐겨찾기와 휴지통 상태를 확인하세요.',
+  )
   check(
     Array.isArray(doc.tags) &&
       doc.tags.length <= 15 &&
@@ -87,7 +111,10 @@ function metadata(doc) {
 }
 function contents(body) {
   check(
-    typeof body === 'string' && !body.includes('\0') && Buffer.byteLength(body) <= 1024 * 1024,
+    typeof body === 'string' &&
+      body.isWellFormed() &&
+      !body.includes('\0') &&
+      Buffer.byteLength(body) <= maxBodyBytes,
     'UTF-8 텍스트만 문서당 1 MB까지 저장할 수 있습니다.',
   )
   return body
@@ -103,6 +130,14 @@ function validateList(docs) {
   )
 }
 const filename = (d) => d.kind + '/' + d.id + '-' + d.rev + '.md'
+const bodyHash = (body) => createHash('sha256').update(body).digest('hex')
+function readBody(dir, doc) {
+  try {
+    return contents(safeRead(join(dir, filename(doc)), maxBodyBytes))
+  } catch {
+    throw new Problem('문서 파일을 읽을 수 없습니다. ' + filename(doc) + ' 파일을 확인하세요.', 500)
+  }
+}
 const summary = (w) => ({
   id: w.id,
   name: w.name,
@@ -125,23 +160,40 @@ export function createStore(root = defaultHome, { init = true } = {}) {
   function info(wid) {
     const dir = join(root, id(wid))
     check(existsSync(dir) && lstatSync(dir).isDirectory(), '워크스페이스를 찾을 수 없습니다.', 404)
-    const w = JSON.parse(safeRead(join(dir, 'workspace.json')))
-    check(w.id === wid, '워크스페이스 ID가 일치하지 않습니다.')
-    for (const part of ['wiki', 'raw'])
-      check(lstatSync(join(dir, part)).isDirectory(), '위키 폴더를 확인하세요.')
-    return { id: wid, name: text(w.name, 48), created: date(w.created), docs: w.docs.map(metadata) }
+    try {
+      const w = JSON.parse(safeRead(join(dir, 'workspace.json')))
+      check(w.id === wid, '워크스페이스 ID가 일치하지 않습니다.')
+      for (const part of ['wiki', 'raw'])
+        check(lstatSync(join(dir, part)).isDirectory(), '위키 폴더를 확인하세요.')
+      const docs = w.docs.map(metadata)
+      validateList(docs)
+      return { id: wid, name: text(w.name, 48), created: date(w.created), docs }
+    } catch {
+      throw new Problem(wid + ' 폴더의 workspace.json과 wiki, raw 폴더를 확인하세요.', 500)
+    }
   }
   function list() {
     return readdirSync(root, { withFileTypes: true })
       .filter((e) => e.isDirectory() && key.test(e.name))
-      .map((e) => summary(info(e.name)))
-      .sort((a, b) => a.created.localeCompare(b.created))
+      .map(({ name: id }) => {
+        try {
+          return summary(info(id))
+        } catch (e) {
+          // Keep unavailable workspaces visible, including for full backup validation.
+          if (!(e instanceof Problem)) throw e
+          return { id, name: '확인 필요 · ' + id.slice(0, 8), created: '', count: 0, error: e.message }
+        }
+      })
+      .sort((a, b) => Number(!!a.error) - Number(!!b.error) || a.created.localeCompare(b.created))
   }
-  function read(wid) {
+  function read(wid, includeHashes = true) {
     const w = info(wid)
     return {
       ...w,
-      docs: w.docs.map((doc) => ({ ...doc, body: safeRead(join(root, w.id, filename(doc))) })),
+      docs: w.docs.map((doc) => {
+        const body = readBody(join(root, w.id), doc)
+        return includeHashes ? { ...doc, body, bodyHash: bodyHash(body) } : { ...doc, body }
+      }),
     }
   }
   function unique(name, except) {
@@ -157,10 +209,10 @@ export function createStore(root = defaultHome, { init = true } = {}) {
     return w
   }
   function rename(wid, name) {
-    const w = info(wid)
+    const w = read(wid)
     w.name = unique(text(name, 48), wid)
     manifest(join(root, w.id), w)
-    return read(wid)
+    return w
   }
   // A committed manifest only points at fully written bodies. Stale revisions
   // from another tab can never silently replace a newer document.
@@ -174,46 +226,71 @@ export function createStore(root = defaultHome, { init = true } = {}) {
     )
     const changes = items.map((item) => {
       check(item && typeof item === 'object', '문서 내용을 확인하세요.')
-      const old = item.id ? before.get(id(item.id)) : null
-      if (item.id)
+      const old = item.id === undefined ? null : before.get(id(item.id))
+      if (item.id !== undefined || item.rev !== undefined)
         check(
           old && item.rev === old.rev,
-          '다른 창에서 문서가 변경되었습니다. 입력 내용을 복사한 뒤 새로고침하세요.',
+          '다른 창에서 문서가 변경되었습니다. 최신 내용을 확인하세요.',
           409,
         )
       const doc = validate({
         id: old?.id ?? uuid(),
         kind: old?.kind ?? item.kind,
         title: item.title,
-        tags: item.tags ?? [],
-        refs: item.refs ?? [],
+        tags: item.tags ?? old?.tags ?? [],
+        refs: item.refs ?? old?.refs ?? [],
         created: old?.created ?? now(),
         updated: now(),
         rev: uuid(),
         body: item.body,
-        starred: item.starred,
-        trashed: item.trashed,
+        starred: item.starred ?? old?.starred,
+        trashed: item.trashed ?? old?.trashed,
       })
-      if (old?.kind === 'raw')
+      if (old) {
+        const previous = readBody(dir, old)
         check(
-          doc.body === safeRead(join(dir, filename(old))),
-          '보관한 원본의 내용은 변경할 수 없습니다.',
+          item.bodyHash === bodyHash(previous),
+          '문서 파일이 변경되었습니다. 최신 내용을 확인하세요.',
+          409,
         )
-      return doc
+        check(old.kind !== 'raw' || doc.body === previous, '보관한 원본의 내용은 변경할 수 없습니다.')
+      }
+      return { ...doc, bodyHash: bodyHash(doc.body) }
     })
     const replaced = new Set(changes.map((d) => d.id))
+    // AI proposals keep their reviewed source versions only while being edited.
+    // Check them in the same synchronous operation as the document commit.
+    for (const item of items) {
+      if (item.evidence === undefined) continue
+      check(Array.isArray(item.evidence) && item.evidence.length <= 12, '출처를 확인하세요.')
+      for (const source of item.evidence) {
+        const ref = before.get(source?.id)
+        check(
+          ref &&
+            !ref.trashed &&
+            !replaced.has(ref.id) &&
+            ref.rev === source.rev &&
+            bodyHash(readBody(dir, ref)) === source.bodyHash,
+          '참고한 문서가 변경되었습니다. 출처를 다시 확인하세요.',
+          409,
+        )
+      }
+    }
     w.docs = [...changes, ...w.docs.filter((d) => !replaced.has(d.id))]
     validateList(w.docs)
-    for (const d of changes) atomic(join(dir, filename(d)), d.body)
-    manifest(dir, w)
-    for (const d of changes)
-      if (before.has(d.id)) {
-        try {
-          rmSync(join(dir, filename(before.get(d.id))), { force: true })
-        } catch {
-          /* an obsolete file is safe to leave */
-        }
+    const written = []
+    try {
+      for (const d of changes) {
+        const path = join(dir, filename(d))
+        atomic(path, d.body)
+        written.push(path)
       }
+      manifest(dir, w)
+    } catch (error) {
+      written.forEach(discard)
+      throw error
+    }
+    for (const d of changes) if (before.has(d.id)) discard(join(dir, filename(before.get(d.id))))
     return changes
   }
   function publish(batch) {
@@ -233,7 +310,7 @@ export function createStore(root = defaultHome, { init = true } = {}) {
     }
   }
   function backup(wid) {
-    const workspaces = wid ? [read(wid)] : list().map((w) => read(w.id))
+    const workspaces = wid === undefined ? list().map((w) => read(w.id, false)) : [read(wid, false)]
     return { format: 'gm-llm-wiki', version: 1, exportedAt: now(), workspaces }
   }
   function restore(data) {
@@ -250,7 +327,8 @@ export function createStore(root = defaultHome, { init = true } = {}) {
       const base = text(w.name, 48)
       let name = base,
         n = 1
-      while (used.has(name)) name = base.slice(0, 35) + ' (복원 ' + n++ + ')'
+      const stem = base.slice(0, 35).replace(/[\ud800-\udbff]$/, '')
+      while (used.has(name)) name = stem + ' (복원 ' + n++ + ')'
       used.add(name)
       const docs = w.docs.map((d) => {
         check(d, '문서가 비어 있습니다.')

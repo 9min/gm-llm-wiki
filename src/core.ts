@@ -4,6 +4,7 @@ export type Doc = {
   body: string
   kind: 'wiki' | 'raw'
   rev: string
+  bodyHash: string
   tags: string[]
   refs: string[]
   updated: string
@@ -11,8 +12,10 @@ export type Doc = {
   starred: boolean
   trashed: boolean
 }
-export type Draft = Partial<Doc> & Pick<Doc, 'kind' | 'title' | 'body' | 'tags' | 'refs'>
-export type Space = { id: string; name: string; count: number }
+export type Evidence = Pick<Doc, 'id' | 'rev' | 'bodyHash'>
+export type Draft = Partial<Doc> &
+  Pick<Doc, 'kind' | 'title' | 'body' | 'tags' | 'refs'> & { evidence?: Evidence[] }
+export type Space = { id: string; name: string; count: number; error?: string }
 export type Wiki = Omit<Space, 'count'> & { docs: Doc[] }
 export type Skill = {
   id: string
@@ -23,16 +26,26 @@ export type Skill = {
 }
 export type Source = {
   id: string
+  bodyHash: string
   n: number
   title: string
   length: number
+  offset?: number
+  excerpt: string
   truncated: boolean
   rev: string
 }
 export type Result = { title: string; body: string; tags: string[] }
 export type Job = { skill: string; ids: string[]; question?: string; target?: string }
 export type Page = 'home' | 'wiki' | 'raw' | 'stars' | 'trash' | 'settings' | 'graph' | 'read' | 'edit'
-export type Init = { workspaces: Space[]; skills: Skill[] }
+export type Init = { workspaces: Space[]; skills: Skill[]; warnings?: string[] }
+export class RequestError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
 export const err = (e: unknown) => (e instanceof Error ? e.message : '요청을 처리하지 못했습니다.')
 export async function api<T>(route: string, data: unknown = {}, signal?: AbortSignal): Promise<T> {
   let res
@@ -48,7 +61,7 @@ export async function api<T>(route: string, data: unknown = {}, signal?: AbortSi
     throw Error('로컬 앱에 연결할 수 없습니다. gm-llm-wiki가 실행 중인지 확인하세요.')
   }
   const value = await res.json()
-  if (!res.ok) throw Error(value.error || '작업을 완료하지 못했습니다.')
+  if (!res.ok) throw new RequestError(value.error || '작업을 완료하지 못했습니다.', res.status)
   return value as T
 }
 export function download(name: string, body: string) {
@@ -64,15 +77,7 @@ export function date(s: string) {
     new Date(s),
   )
 }
-export function matches(d: Doc, q: string) {
-  const hay = [d.title, ...d.tags, d.body].join(' ').normalize().toLowerCase()
-  return q
-    .trim()
-    .normalize()
-    .toLowerCase()
-    .split(/\s+/)
-    .every((t) => hay.includes(t))
-}
+export { matches } from './search'
 export const blank = (): Draft => ({ title: '', body: '', kind: 'wiki', tags: [], refs: [] })
 export async function readFiles(files: File[]): Promise<Draft[]> {
   if (!files.length || files.length > 30) throw Error('한 번에 1~30개까지 가져올 수 있습니다.')
@@ -83,7 +88,7 @@ export async function readFiles(files: File[]): Promise<Draft[]> {
       if (f.size > 1048576) throw Error(f.name + ' 파일이 1 MB를 넘습니다.')
       let body
       try {
-        body = new TextDecoder('utf-8', { fatal: true }).decode(await f.arrayBuffer())
+        body = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await f.arrayBuffer())
       } catch {
         throw Error(f.name + ' 파일을 UTF-8로 저장하세요.')
       }

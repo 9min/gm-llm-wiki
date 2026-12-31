@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Archive,
@@ -27,11 +36,13 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { PanelHandle } from './PanelHandle'
-import { Agent } from './Agent'
+import { Agent, type RequestState } from './Agent'
 import { Editor, Reader } from './Editor'
-import { Graph } from './Graph'
+import { recoverDraft, rememberDraft } from './draft'
+import { preferences, tab } from './preferences'
+import { useDrawerFocus } from './useDrawerFocus'
 import { Palette } from './Palette'
-import { Library } from './Library'
+import { Library, type LibraryView } from './Library'
 import { actions, example, sampleName } from './catalog'
 import {
   api,
@@ -39,6 +50,7 @@ import {
   download,
   err,
   readFiles,
+  RequestError,
   type Draft,
   type Doc,
   type Init,
@@ -48,6 +60,8 @@ import {
 } from './core'
 import 'pretendard/dist/web/variable/pretendardvariable.css'
 import './style.css'
+
+const Graph = lazy(() => import('./Graph').then(({ Graph }) => ({ default: Graph })))
 
 const title: Record<Page, string> = {
   home: '홈',
@@ -71,13 +85,16 @@ const prefix = 'gm-llm-wiki.'
 const narrow = () => matchMedia('(max-width: 1050px)').matches
 type Modal = 'create' | 'rename' | 'search' | 'import' | 'example' | null
 function App() {
+  const listViews = useRef(new Map<Page, LibraryView>())
+  const [resumed, setResumed] = useState(false)
+  const [mobile, setMobile] = useState(narrow)
   const [initial, setInitial] = useState<Init>({ workspaces: [], skills: [] })
   const [wiki, setWiki] = useState<Wiki | null>(null),
     [page, setPage] = useState<Page>('home')
   const [job, setJob] = useState<Job>({ skill: 'wiki-query', ids: [] }),
     [agentKey, setAgentKey] = useState(0)
-  const [ai, setAi] = useState(!narrow() && localStorage.getItem(prefix + 'ai') !== 'hide')
-  const [dark, setDark] = useState(localStorage.getItem(prefix + 'theme') === 'dark')
+  const [ai, setAi] = useState(() => !narrow() && preferences.read(prefix + 'ai') !== 'hide')
+  const [dark, setDark] = useState(() => preferences.read(prefix + 'theme') === 'dark')
   const [docId, setDocId] = useState(''),
     [draft, setDraft] = useState<Draft>(blank())
   const [connected, setConnected] = useState<boolean | null>(null),
@@ -85,7 +102,7 @@ function App() {
   const [tag, setTag] = useState(''),
     [menu, setMenu] = useState(false),
     [drawer, setDrawer] = useState(false),
-    [small, setSmall] = useState(localStorage.getItem(prefix + 'nav') === 'mini')
+    [small, setSmall] = useState(() => preferences.read(prefix + 'nav') === 'mini')
   const [modal, setModal] = useState<Modal>(null),
     [name, setName] = useState('')
   const [drag, setDrag] = useState(false),
@@ -96,7 +113,7 @@ function App() {
     [backup, setBackup] = useState('current')
   const reviewing = useRef(-1),
     dirty = useRef(false),
-    answer = useRef(false),
+    requestState = useRef<RequestState>('idle'),
     last = useRef<Page>('home'),
     file = useRef<HTMLInputElement>(null),
     restore = useRef<HTMLInputElement>(null)
@@ -106,6 +123,12 @@ function App() {
   const main = useRef<HTMLElement>(null),
     dialog = useRef<HTMLDialogElement>(null)
   const [saving, setSaving] = useState(false)
+  const overlay = mobile && wiki ? (drawer ? 'side' : ai ? 'agent' : null) : null
+  useDrawerFocus(overlay)
+  const pending = useCallback((state: RequestState) => {
+    requestState.current = state
+    reviewing.current = -1
+  }, [])
   function notify(s: string) {
     setToast(s)
     clearTimeout(toastTimer.current)
@@ -127,14 +150,16 @@ function App() {
   function allowed(switchSpace = false) {
     return (
       !lock.current &&
-      (!(dirty.current || (switchSpace && answer.current)) ||
-        confirm('저장하지 않은 내용이 있습니다. 이 화면을 나갈까요?'))
+      (!(dirty.current || (switchSpace && requestState.current !== 'idle')) ||
+        confirm('저장하지 않은 편집 내용이나 AI 요청을 버리고 이동할까요?'))
     )
   }
   function allowPrompt() {
-    return !answer.current || confirm('저장하지 않은 답변을 닫고 새 요청을 시작할까요?')
+    return requestState.current === 'idle' || confirm('진행 중인 요청이나 답변을 닫고 새로 시작할까요?')
   }
   function show(p: Page) {
+    if (wiki && page === 'edit') rememberDraft(wiki.id)
+    setResumed(false)
     dirty.current = false
     setStamp((v) => v + 1)
     setPage(p)
@@ -153,7 +178,7 @@ function App() {
   function setPanel(v: boolean) {
     setAi(v)
     setDrawer(false)
-    if (!narrow()) localStorage.setItem(prefix + 'ai', v ? 'show' : 'hide')
+    if (!narrow()) preferences.write(prefix + 'ai', v ? 'show' : 'hide')
   }
   function openModal(m: Modal) {
     setMenu(false)
@@ -161,6 +186,7 @@ function App() {
     setModal(m)
   }
   function closeModal() {
+    if (lock.current) return
     if (modal === 'import' && (paste || pTitle) && !confirm('작성 중인 자료를 지울까요?')) return
     setModal(null)
     setPaste('')
@@ -168,23 +194,39 @@ function App() {
   }
   async function load(chosen?: string, landing: Page = 'home') {
     const data = await api<Init>('init')
+    if (!wiki) setInitial(data)
     const activeId =
-      chosen || localStorage.getItem(prefix + 'active') || localStorage.getItem('folio.active')
+      chosen ||
+      tab.read(prefix + 'active') ||
+      preferences.read(prefix + 'active') ||
+      preferences.read('folio.active')
+    if (chosen && !data.workspaces.some((x) => x.id === chosen))
+      throw Error('해당 워크스페이스가 없습니다. 새로고침해 주세요.')
     const selected = data.workspaces.find((x) => x.id === activeId) || data.workspaces[0]
+    if (!selected) throw Error('워크스페이스를 찾을 수 없습니다.')
+    if (selected.error) throw Error(selected.error)
     const next = await api<Wiki>('read', { workspace: selected.id })
-    localStorage.setItem(prefix + 'active', next.id)
+    tab.write(prefix + 'active', next.id)
+    preferences.write(prefix + 'active', next.id)
+    listViews.current.clear()
     setInitial(data)
     setWiki(next)
     setFailure('')
     setTag('')
-    setDraft(blank())
-    setDocId('')
+    const saved = next.id !== wiki?.id ? recoverDraft(next.id) : undefined
+    setDraft(saved || blank())
+    setDocId(saved?.id || '')
     setBackup('current')
     setJob({ skill: 'wiki-query', ids: [] })
     setAgentKey((k) => k + 1)
-    answer.current = false
+    requestState.current = 'idle'
+    reviewing.current = -1
     last.current = 'home'
-    show(landing)
+    show(saved ? 'edit' : landing)
+    if (saved) {
+      setResumed(true)
+      dirty.current = true
+    }
   }
   function checkLogin() {
     setConnected(null)
@@ -200,7 +242,8 @@ function App() {
     }
     const mq = matchMedia('(max-width: 1050px)')
     const resize = () => {
-      setAi(!mq.matches && localStorage.getItem(prefix + 'ai') !== 'hide')
+      setMobile(mq.matches)
+      setAi(!mq.matches && preferences.read(prefix + 'ai') !== 'hide')
       setDrawer(false)
     }
     window.addEventListener('pointerdown', close)
@@ -216,6 +259,7 @@ function App() {
   }, [modal])
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if (e.isComposing) return
       if (e.key === 'Escape' && !modal) {
         setMenu(false)
         setDrawer(false)
@@ -229,7 +273,7 @@ function App() {
       }
     }
     const leave = (e: BeforeUnloadEvent) => {
-      if (dirty.current || answer.current || paste || pTitle) {
+      if (dirty.current || requestState.current !== 'idle' || paste || pTitle || lock.current) {
         e.preventDefault()
         e.returnValue = true
       }
@@ -263,16 +307,78 @@ function App() {
     }
   })
   const active = useMemo(() => wiki?.docs.filter((d) => !d.trashed) || [], [wiki])
+  function recover(id?: string, create = false) {
+    action(async () => {
+      try {
+        const next = create ? await api<Wiki>('create', { name }) : undefined
+        await load(next?.id || id)
+      } catch (e) {
+        setFailure(err(e))
+      }
+    })
+  }
   if (!wiki)
     return (
-      <div className="loading">
-        <img src="/gm-llm-wiki.svg" alt="" />
-        {failure || '위키를 열고 있습니다…'}
-        {failure && (
-          <button className="outline" onClick={() => location.reload()}>
-            다시 시도
-          </button>
-        )}
+      <div className={'app loading' + (dark ? ' dark' : '')}>
+        <section>
+          <h2 className="row">
+            <img src="/gm-llm-wiki.svg" alt="" />
+            {failure ? '위키를 열지 못했습니다' : '위키를 열고 있습니다…'}
+          </h2>
+          {failure && (
+            <>
+              <p className="error" role="alert">
+                {failure}
+              </p>
+              <button className="outline" disabled={saving} onClick={() => recover()}>
+                다시 시도
+              </button>
+              {!!initial.workspaces.length && (
+                <>
+                  <h3>다른 워크스페이스 열기</h3>
+                  <div className="row">
+                    {initial.workspaces
+                      .filter((s) => !s.error)
+                      .map((s) => (
+                        <button
+                          key={s.id}
+                          disabled={saving}
+                          className="outline"
+                          onClick={() => recover(s.id)}
+                        >
+                          <FolderOpen />
+                          {s.name}
+                        </button>
+                      ))}
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      recover(undefined, true)
+                    }}
+                  >
+                    <p>
+                      새 위키를 만든 뒤 설정에서 백업을 복원할 수 있습니다. 기존 파일은 그대로
+                      유지됩니다.
+                    </p>
+                    <div className="row">
+                      <input
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        maxLength={48}
+                        aria-label="워크스페이스 이름"
+                        placeholder="워크스페이스 이름"
+                      />
+                      <button className="primary" disabled={!name.trim() || saving}>
+                        <Plus />새 워크스페이스
+                      </button>
+                    </div>
+                  </form>
+                </>
+              )}
+            </>
+          )}
+        </section>
       </div>
     )
   const w = wiki,
@@ -293,7 +399,11 @@ function App() {
     } else openModal('example')
   }
   async function save(items: Draft[]) {
-    const changed = await api<Doc[]>('change', { ...workspace, docs: items })
+    const changed = await api<Doc[]>('change', { ...workspace, docs: items }).catch(async (error) => {
+      if (error instanceof RequestError && error.status === 409)
+        setWiki(await api<Wiki>('read', workspace))
+      throw error
+    })
     setWiki({ ...w, docs: [...changed, ...w.docs.filter((d) => !changed.some((i) => i.id === d.id))] })
     return changed
   }
@@ -318,7 +428,8 @@ function App() {
   }
   function run(skill: string, ids: string[] = [], question?: string) {
     if (!allowPrompt()) return
-    answer.current = false
+    requestState.current = 'idle'
+    reviewing.current = -1
     setJob({ skill, ids, question })
     setAgentKey((v) => v + 1)
     setPanel(true)
@@ -331,11 +442,12 @@ function App() {
       setModal(null)
       setDrawer(false)
       if (page !== 'edit') {
+        setTag('')
         setDocId(originals[0].id)
         last.current = 'raw'
         show(originals.length === 1 ? 'read' : 'raw')
       }
-      if (originals.length <= 12 && !answer.current)
+      if (originals.length <= 12 && requestState.current === 'idle')
         run(
           'wiki-ingest',
           originals.map((d) => d.id),
@@ -367,9 +479,9 @@ function App() {
       if (f.size > 64 * 1024 * 1024) throw Error('64 MB를 넘는 백업은 npm run restore로 복원하세요.')
       let data
       try {
-        data = JSON.parse(await f.text())
+        data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await f.arrayBuffer()))
       } catch {
-        throw Error('gm-llm-wiki 백업 파일을 선택하세요.')
+        throw Error('백업 파일을 읽을 수 없습니다. UTF-8 형식의 JSON 파일을 선택하세요.')
       }
       if (!Array.isArray(data?.workspaces) || !['gm-llm-wiki', 'folio-wiki'].includes(data.format))
         throw Error('gm-llm-wiki 백업 파일을 선택하세요.')
@@ -410,7 +522,7 @@ function App() {
     bring = () => openModal('import')
   const listTags = [...new Set(pages.flatMap((d) => d.tags))]
   const setTheme = () => {
-    localStorage.setItem(prefix + 'theme', dark ? 'light' : 'dark')
+    preferences.write(prefix + 'theme', dark ? 'light' : 'dark')
     setDark(!dark)
   }
   const toastView = toast && (
@@ -423,7 +535,17 @@ function App() {
   )
   let content: ReactNode
   if (page === 'graph')
-    content = <Graph docs={active} open={open} example={tryExample} label={exampleLabel} />
+    content = (
+      <Suspense
+        fallback={
+          <p role="status" className="pad">
+            지식 그래프를 여는 중…
+          </p>
+        }
+      >
+        <Graph docs={active} open={open} example={tryExample} label={exampleLabel} />
+      </Suspense>
+    )
   else if (page === 'settings')
     content = (
       <div className="pad settings">
@@ -449,9 +571,21 @@ function App() {
               <Plus />새 워크스페이스
             </button>
           </div>
+          {initial.workspaces
+            .filter((s) => s.error)
+            .map((s) => (
+              <p className="error" key={s.id}>
+                {s.name} · {s.error} 전체 백업을 만들기 전에 해당 폴더를 확인하세요.
+              </p>
+            ))}
         </section>
         <section>
           <h2>Codex 연결</h2>
+          {initial.warnings?.map((warning) => (
+            <p key={warning} className="error">
+              {warning}
+            </p>
+          ))}
           <p>
             {connected === null
               ? '확인 중…'
@@ -509,6 +643,10 @@ function App() {
     content = (
       <Editor
         key={stamp}
+        workspace={w.id}
+        resumed={resumed}
+        saving={saving}
+        hasEdits={() => dirty.current}
         draft={draft}
         docs={w.docs}
         dirty={() => {
@@ -517,11 +655,17 @@ function App() {
         back={() => go(draft.id && docId === draft.id ? 'read' : last.current)}
         onSave={(d) =>
           action(async () => {
-            const [saved] = await save([d])
+            let saved: Doc
+            try {
+              saved = (await save([d]))[0]
+            } catch (e) {
+              if (!(e instanceof RequestError && e.status === 409)) throw e
+              return
+            }
             setDocId(saved.id)
             show('read')
             if (reviewing.current === agentKey) {
-              answer.current = false
+              requestState.current = 'idle'
               setJob({ skill: 'wiki-query', ids: [] })
               setAgentKey((v) => v + 1)
             }
@@ -544,6 +688,7 @@ function App() {
           action(async () => {
             await save([d])
             if (d.trashed !== doc.trashed) {
+              setTag('')
               show(d.trashed ? 'trash' : d.kind)
               notify(d.trashed ? '휴지통으로 옮겼습니다.' : '복원했습니다.')
             }
@@ -555,6 +700,7 @@ function App() {
     content = (
       <Library
         key={w.id + page}
+        views={listViews.current}
         page={page}
         docs={w.docs}
         open={open}
@@ -605,13 +751,19 @@ function App() {
       />
       <button
         className="scrim"
+        tabIndex={-1}
         aria-label="패널 닫기"
         onClick={() => {
           setDrawer(false)
           if (narrow()) setAi(false)
         }}
       />
-      <aside className="side">
+      <aside
+        className="side"
+        aria-label="탐색"
+        role={overlay === 'side' ? 'dialog' : undefined}
+        aria-modal={overlay === 'side' || undefined}
+      >
         <div className="brandbar">
           <button className="brand" onClick={() => go('home')}>
             <img src="/gm-llm-wiki.svg" alt="" />
@@ -625,7 +777,7 @@ function App() {
               setDrawer(false)
               if (!narrow()) {
                 setSmall(true)
-                localStorage.setItem(prefix + 'nav', 'mini')
+                preferences.write(prefix + 'nav', 'mini')
               }
             }}
           >
@@ -651,6 +803,7 @@ function App() {
               {initial.workspaces.map((s) => (
                 <button
                   key={s.id}
+                  title={s.error}
                   onClick={() => {
                     if (s.id === sid) {
                       setMenu(false)
@@ -743,14 +896,14 @@ function App() {
           </div>
         </nav>
       </aside>
-      <div className="main">
+      <div className="main" inert={mobile && (ai || drawer)}>
         <header>
           <button
             className="icon menubutton"
             aria-label="메뉴 열기"
             onClick={() => {
               setSmall(false)
-              localStorage.setItem(prefix + 'nav', 'show')
+              preferences.write(prefix + 'nav', 'show')
               if (narrow()) {
                 setDrawer(true)
                 setAi(false)
@@ -787,26 +940,48 @@ function App() {
         </header>
         <main ref={main}>{content}</main>
       </div>
-      <aside className="agent" aria-label="AI 도우미">
+      <aside
+        className="agent"
+        aria-label="AI 도우미"
+        role={overlay === 'agent' ? 'dialog' : undefined}
+        aria-modal={overlay === 'agent' || undefined}
+      >
         <PanelHandle />
-        <Agent
-          key={agentKey}
-          wiki={w}
-          skills={skills}
-          job={job}
-          connected={connected}
-          currentDoc={page === 'read' ? doc : undefined}
-          pending={(v) => {
-            answer.current = v
-            if (v) reviewing.current = -1
-          }}
-          open={open}
-          close={() => setPanel(false)}
-          edit={(d) => editor(d, true)}
-          settings={() => go('settings')}
-          bring={bring}
-          notify={notify}
-        />
+        {skills.length ? (
+          <Agent
+            key={agentKey}
+            wiki={w}
+            skills={skills}
+            job={job}
+            connected={connected}
+            currentDoc={page === 'read' ? doc : undefined}
+            pending={pending}
+            open={open}
+            close={() => setPanel(false)}
+            edit={(d) => editor(d, true)}
+            settings={() => go('settings')}
+            bring={bring}
+            notify={notify}
+          />
+        ) : (
+          <>
+            <div className="ai-head line">
+              <h2>
+                <Sparkles /> AI 도우미
+              </h2>
+              <button className="icon" aria-label="AI 패널 닫기" onClick={() => setPanel(false)}>
+                <X />
+              </button>
+            </div>
+            <div className="agent-body">
+              <h3>사용할 수 있는 스킬이 없습니다</h3>
+              <p className="hint">문서 편집과 백업은 계속 사용할 수 있습니다.</p>
+              <button className="link" onClick={() => go('settings')}>
+                설정에서 문제 확인하기
+              </button>
+            </div>
+          </>
+        )}
       </aside>
       {drag && !modal && (
         <div className="drag">
@@ -839,6 +1014,7 @@ function App() {
         ) : modal === 'import' ? (
           <form
             className={'dialog paste ' + (drag ? 'over' : '')}
+            inert={saving}
             onSubmit={(e) => {
               e.preventDefault()
               ingest([
@@ -846,7 +1022,14 @@ function App() {
                   ...blank(),
                   kind: 'raw',
                   body: paste,
-                  title: pTitle.trim() || paste.trim().split('\n')[0].slice(0, 80),
+                  title:
+                    pTitle.trim() ||
+                    paste
+                      .trim()
+                      .split(/[\r\n]/)[0]
+                      .replace(/\s+/g, ' ')
+                      .slice(0, 80)
+                      .replace(/[\uD800-\uDBFF]$/, ''),
                 },
               ])
             }}

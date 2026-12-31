@@ -1,4 +1,7 @@
-import { useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { citeMarkdown } from './citations'
+import { rememberDraft } from './draft'
+import { diffLines } from 'diff'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import {
@@ -25,22 +28,51 @@ import {
 } from 'lucide-react'
 import { date, download, type Doc, type Draft } from './core'
 
+export function Changes({ before, after }: { before: string; after: string }) {
+  const changes = useMemo(
+    () => diffLines(before, after, { timeout: 150, maxEditLength: 1800 }),
+    [before, after],
+  )
+  return changes ? (
+    <div className="diff">
+      {changes.map((part, i) => (
+        <div key={i} className={part.added ? 'add' : part.removed ? 'del' : ''}>
+          {part.added ? '+ ' : part.removed ? '− ' : ''}
+          {part.value}
+        </div>
+      ))}
+    </div>
+  ) : (
+    <div className="diff">
+      <p>변경량이 많아 원문과 수정안을 순서대로 표시합니다.</p>
+      <h3>원문</h3>
+      <div>{before}</div>
+      <h3>수정안</h3>
+      <div>{after}</div>
+    </div>
+  )
+}
+
 export function Prose({
   body,
   cite,
   total = 0,
   onSource,
+  sources,
 }: {
   body: string
   cite?: (n: number) => void
   total?: number
   onSource?: (id: string) => void
+  sources?: Doc[]
 }) {
-  const content = cite
-    ? body.replace(/\[(\d+)\](?!\()/g, (whole, n) =>
-        Number(n) > 0 && Number(n) <= total ? '[' + n + '](#cite-' + n + ')' : whole,
-      )
-    : body
+  const content = useMemo(
+    () =>
+      cite
+        ? citeMarkdown(body, (n) => (n <= total ? '[' + n + '](#cite-' + n + ')' : undefined))
+        : body,
+    [body, cite, total],
+  )
   return (
     <div className="prose">
       <Markdown
@@ -53,10 +85,16 @@ export function Prose({
               <button className="citation" onClick={() => cite(Number(href.slice(6)))}>
                 {children}
               </button>
-            ) : onSource && href?.startsWith('#source-') ? (
+            ) : onSource &&
+              href?.startsWith('#source-') &&
+              sources?.some((d) => d.id === href.slice(8)) ? (
               <button className="citation" onClick={() => onSource(href.slice(8))}>
                 {children}
               </button>
+            ) : onSource && href?.startsWith('#source-') ? (
+              <span className="hint" title="연결된 출처를 찾을 수 없습니다">
+                {children}
+              </span>
             ) : /^https?:\/\//i.test(href || '') ? (
               <a href={href} target="_blank" rel="noreferrer noopener">
                 {children}
@@ -159,6 +197,7 @@ export function Reader({
       ) : (
         <Prose
           body={doc.body.slice(0, limit)}
+          sources={links}
           onSource={(id) => {
             const d = links.find((d) => d.id === id)
             if (d) open(d)
@@ -196,17 +235,25 @@ export function Reader({
 }
 
 export function Editor({
+  workspace,
+  resumed,
+  saving,
   draft,
   docs,
   onSave,
   back,
   dirty,
+  hasEdits,
 }: {
+  workspace: string
+  resumed: boolean
+  saving: boolean
   draft: Draft
   docs: Doc[]
   onSave: (d: Draft) => void
   back: () => void
   dirty: () => void
+  hasEdits: () => boolean
 }) {
   const [title, setTitle] = useState(draft.title),
     [body, setBody] = useState(draft.body),
@@ -239,25 +286,90 @@ export function Editor({
   }
   const [find, setFind] = useState('')
   const possible = docs.filter((d) => !d.trashed && d.id !== draft.id)
-  function submit() {
-    onSave({
+  const latest = docs.find((d) => d.id === draft.id)
+  const conflict = !!draft.id && (latest?.rev !== draft.rev || latest?.bodyHash !== draft.bodyHash)
+  const [evidence, setEvidence] = useState(draft.evidence || [])
+  const changedSources = evidence.filter(
+    (s) =>
+      !docs.some((d) => d.id === s.id && d.rev === s.rev && d.bodyHash === s.bodyHash && !d.trashed),
+  )
+  const needsReview = changedSources.length > 0
+  const conflictNote = useRef<HTMLElement>(null)
+  const reviewNote = useRef<HTMLElement>(null)
+  const [sync, setSync] = useState<'idle' | 'pending' | 'ready' | 'failed'>(resumed ? 'ready' : 'idle')
+  useEffect(() => {
+    if (needsReview) reviewNote.current?.scrollIntoView({ block: 'nearest' })
+    else if (conflict) conflictNote.current?.scrollIntoView({ block: 'nearest' })
+  }, [conflict, needsReview])
+  function acceptSources() {
+    dirty()
+    setEvidence(
+      evidence.flatMap((s) => {
+        const d = possible.find((d) => d.id === s.id)
+        return d ? [{ id: d.id, rev: d.rev, bodyHash: d.bodyHash }] : []
+      }),
+    )
+    setRefs(
+      refs.filter(
+        (id) => !changedSources.some((s) => s.id === id) || possible.some((d) => d.id === id),
+      ),
+    )
+  }
+  function snapshot(): Draft {
+    return {
       ...draft,
-      title: title.trim(),
+      evidence,
+      title,
       body,
       tags: tags
         .split(',')
         .map((t) => t.trim())
         .filter(Boolean),
       refs,
-    })
+    }
+  }
+  useEffect(() => {
+    if (!hasEdits()) return
+    setSync('pending')
+    const store = () => {
+      if (hasEdits()) setSync(rememberDraft(workspace, snapshot()) ? 'ready' : 'failed')
+    }
+    const hide = () => {
+      if (document.visibilityState === 'hidden') store()
+    }
+    const timer = setTimeout(store, 350)
+    window.addEventListener('pagehide', store)
+    document.addEventListener('visibilitychange', hide)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('pagehide', store)
+      document.removeEventListener('visibilitychange', hide)
+    }
+  }, [title, body, tags, refs, workspace, evidence])
+  function submit(copy = false) {
+    if (saving || needsReview || !title.trim() || (conflict && !copy)) return
+    const item = snapshot()
+    item.title = title.trim()
+    if (copy) {
+      delete item.id
+      delete item.rev
+      delete item.bodyHash
+      item.title = item.title.slice(0, 193).replace(/[\uD800-\uDBFF]$/, '') + ' (사본)'
+      item.refs = item.refs.filter((id) => docs.some((d) => d.id === id))
+    }
+    onSave(item)
   }
   return (
     <div
       className="editor pad"
+      aria-busy={saving}
+      inert={saving}
       onKeyDown={(e) => {
-        if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
           e.preventDefault()
-          if (title.trim()) submit()
+          if (needsReview) reviewNote.current?.scrollIntoView({ block: 'nearest' })
+          else if (conflict) conflictNote.current?.scrollIntoView({ block: 'nearest' })
+          else submit()
         }
       }}
     >
@@ -280,11 +392,67 @@ export function Editor({
               미리보기
             </button>
           </div>
-          <button className="primary" disabled={!title.trim()} onClick={submit}>
-            <Check /> 저장
+          <button
+            className="primary"
+            disabled={!title.trim() || saving || conflict || needsReview}
+            onClick={() => submit()}
+          >
+            <Check /> {saving ? '저장 중…' : '저장'}
           </button>
         </div>
       </div>
+      {needsReview && (
+        <section className="conflict" ref={reviewNote} role="alert">
+          <h3>AI가 참고한 자료가 변경되었습니다</h3>
+          <p>
+            초안은 이전 자료를 바탕으로 작성됐습니다. 최신 내용을 확인하고 필요한 부분을 수정하세요.
+            휴지통에 있는 자료는 연결에서 제외됩니다.
+          </p>
+          {changedSources.map((s) => {
+            const source = docs.find((d) => d.id === s.id)
+            return source && !source.trashed ? (
+              <details key={s.id}>
+                <summary>{source.title} · 최신 내용</summary>
+                <pre className="raw">{source.body}</pre>
+              </details>
+            ) : (
+              <p key={s.id} className="removed">
+                {source?.title || '삭제된 자료'} · 연결 불가
+              </p>
+            )
+          })}
+          <button className="outline" onClick={acceptSources}>
+            변경 확인 후 계속 편집
+          </button>
+        </section>
+      )}
+      {conflict && (
+        <section className="conflict" ref={conflictNote} role="alert">
+          <h3>다른 창에서 문서가 변경되었습니다</h3>
+          <p>기존 문서에 덮어쓰지 않았습니다. 이 창에서 수정한 내용은 사본으로 저장할 수 있습니다.</p>
+          {latest && (
+            <details>
+              <summary>최신 문서와 내 편집본 비교</summary>
+              <p>
+                최신 문서 · {latest.title} · {date(latest.updated)} {latest.trashed && '· 휴지통'}
+              </p>
+              <Changes before={latest.body} after={body} />
+            </details>
+          )}
+          <button
+            className="primary"
+            disabled={!title.trim() || saving || needsReview}
+            onClick={() => submit(true)}
+          >
+            {saving ? '저장 중…' : '내 편집본을 사본으로 저장'}
+          </button>
+        </section>
+      )}
+      {resumed && (
+        <p className="resumed" role="status">
+          이 탭에서 작성하던 초안을 복구했습니다. 위키에 반영하려면 저장하세요.
+        </p>
+      )}
       <input
         autoFocus
         maxLength={200}
@@ -321,7 +489,10 @@ export function Editor({
             </button>
           ))}
         </div>
-        <small>{body.length.toLocaleString()}자</small>
+        <small className={sync === 'failed' ? 'error' : ''}>
+          {sync === 'ready' ? '이 탭에 임시 저장됨 · ' : sync === 'failed' ? '임시 저장 실패 · ' : ''}
+          {body.length.toLocaleString()}자
+        </small>
       </div>
       <div className={'writing ' + mode}>
         {mode !== 'preview' && (
@@ -348,12 +519,14 @@ export function Editor({
         />
         {possible
           .filter((d) => d.title.toLowerCase().includes(find.toLowerCase()))
-          .slice(0, 60)
+          .sort((a, b) => Number(refs.includes(b.id)) - Number(refs.includes(a.id)))
+          .slice(0, 100)
           .map((d) => (
             <label className="option" key={d.id}>
               <input
                 type="checkbox"
                 checked={refs.includes(d.id)}
+                disabled={!refs.includes(d.id) && refs.length >= 100}
                 onChange={(e) => {
                   dirty()
                   setRefs(e.target.checked ? [...refs, d.id] : refs.filter((i) => i !== d.id))

@@ -15,7 +15,7 @@
     "codex": "codex",
     "backup": "node server/transfer.mjs backup",
     "restore": "node server/transfer.mjs restore",
-    "test:ui": "npm run build && node tests/ui.mjs"
+    "test:ui": "npm run build && node tests/ui.mjs && node tests/search-ui.mjs && node tests/resilience-ui.mjs"
   },
   "dependencies": {
     "@openai/codex": "0.180.0",
@@ -26,7 +26,9 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
-    "remark-gfm": "4.0.1"
+    "remark-gfm": "4.0.1",
+    "remark-parse": "11.0.0",
+    "unified": "11.0.6"
   },
   "devDependencies": {
     "@types/d3-force": "3.0.10",

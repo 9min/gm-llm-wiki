@@ -1,0 +1,29 @@
+.docs mark,
+.palette mark {
+  color: inherit;
+  font-weight: 690;
+  background: color-mix(in srgb, var(--gold) 27%, transparent);
+  border-radius: 2px;
+}
+.palette .palette-help span {
+  margin-left: auto;
+}
+.palette .palette-search:focus-within {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.palette .palette-search button,
+.palette .matches .docicon {
+  flex: none;
+  white-space: nowrap;
+}
+@media (max-width: 420px) {
+  .palette .palette-search,
+  .palette .palette-help {
+    padding-inline: 12px;
+    gap: 8px;
+  }
+  .palette .matches button {
+    padding-inline: 8px;
+    gap: 8px;
+  }
+}

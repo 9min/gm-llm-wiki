@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import { preferences } from './preferences'
 
 const storageKey = 'gm-llm-wiki.panel-width'
 export function PanelHandle() {
-  const [width, setWidth] = useState(Number(localStorage.getItem(storageKey)) || 0)
+  const [width, setWidth] = useState(Number(preferences.read(storageKey)) || 0)
   const ref = useRef<HTMLDivElement>(null)
   const [actual, setActual] = useState(320)
   useEffect(() => {
@@ -15,7 +16,7 @@ export function PanelHandle() {
     const el = ref.current!.parentElement!
     if (width) el.style.setProperty('--preferred-width', width + 'px')
     else el.style.removeProperty('--preferred-width')
-    localStorage.setItem(storageKey, String(width))
+    preferences.write(storageKey, String(width))
   }, [width])
   function change(next: number) {
     setWidth(Math.max(299, Math.min(Math.round(next), 560)))

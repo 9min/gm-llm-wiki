@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowRight,
   ChevronRight,
@@ -21,8 +21,10 @@ import {
   ArrowUpDown,
 } from 'lucide-react'
 import { PaperArt } from './Art'
-import { type Doc, type Draft, type Page, matches } from './core'
-import { shortDate, snippet, templates, template } from './catalog'
+import type { Doc, Draft, Page } from './core'
+import { searchFor } from './search'
+import { SearchText } from './SearchText'
+import { shortDate, templates, template } from './catalog'
 
 export function Drop({
   choose,
@@ -100,7 +102,9 @@ export function Example({ show, label }: { show: () => void; label: string }) {
 export function DocIcon({ d }: { d: Doc }) {
   return <span className={'docicon ' + d.kind}>{d.kind === 'raw' ? <FileInput /> : <FileText />}</span>
 }
+export type LibraryView = { q: string; sort: string; cards: boolean; tab: string }
 export function Library({
+  views,
   docs,
   page,
   open,
@@ -117,6 +121,7 @@ export function Library({
   setTag,
   children,
 }: {
+  views: Map<Page, LibraryView>
   docs: Doc[]
   page: Page
   open: (d: Doc) => void
@@ -133,42 +138,50 @@ export function Library({
   setTag: (tag: string) => void
   children: ReactNode
 }) {
-  const [q, setQ] = useState(''),
-    [sort, setSort] = useState('updated'),
-    [cards, setCards] = useState(false)
+  const [view, setView] = useState<LibraryView>(
+    () => views.get(page) ?? { q: '', sort: 'updated', cards: false, tab: 'all' },
+  )
+  const { q, sort, cards, tab } = view
+  const field = useRef<HTMLInputElement>(null)
+  function update(changes: Partial<LibraryView>) {
+    const next = { ...view, ...changes }
+    views.set(page, next)
+    setView(next)
+  }
   const [pick, setPick] = useState(false),
     [ids, setIds] = useState<string[]>([])
-  const [tab, setTab] = useState('all')
   const home = page === 'home',
     trash = page === 'trash'
-  const live = docs.filter((d) => !d.trashed),
-    pages = live.filter((d) => d.kind === 'wiki'),
-    raw = live.filter((d) => d.kind === 'raw')
-  const empty = home && !live.length
-  const base = trash
-    ? docs.filter((d) => d.trashed)
-    : page === 'stars'
-      ? live.filter((d) => d.starred)
-      : page === 'raw'
-        ? raw
-        : page === 'wiki'
-          ? pages
-          : live
-  const filtered = base.filter(
-    (d) =>
-      matches(d, q) &&
-      (!selectedTag || d.tags.includes(selectedTag)) &&
-      (!home || tab === 'all' || d.kind === tab),
+  const base = useMemo(
+    () =>
+      docs.filter((d) => {
+        if (page === 'trash') return d.trashed
+        if (d.trashed) return false
+        if (page === 'stars') return d.starred
+        return page === 'home' || d.kind === page
+      }),
+    [docs, page],
   )
-  filtered.sort((a, b) =>
-    sort === 'name'
-      ? a.title.localeCompare(b.title, 'ko')
-      : sort === 'created'
-        ? b.created.localeCompare(a.created)
-        : b.updated.localeCompare(a.updated),
-  )
-  const tags = [...new Set(base.flatMap((d) => d.tags))].sort()
-  const shown = home ? filtered.slice(0, 8) : filtered
+  const empty = home && !base.length
+  const tags = useMemo(() => [...new Set(base.flatMap((d) => d.tags))].sort(), [base])
+  const tag = !home && tags.includes(selectedTag) ? selectedTag : ''
+  const search = useMemo(() => searchFor(q), [q])
+  const shown = useMemo(() => {
+    const found = base.filter(
+      (d) =>
+        (!tag || d.tags.includes(tag)) &&
+        (!home || tab === 'all' || d.kind === tab) &&
+        search.matches(d),
+    )
+    if (sort === 'name') {
+      const collator = new Intl.Collator('ko', { numeric: true })
+      found.sort((a, b) => collator.compare(a.title, b.title))
+    } else {
+      const key = sort === 'created' ? 'created' : 'updated'
+      found.sort((a, b) => b[key].localeCompare(a[key]))
+    }
+    return (home ? found.slice(0, 8) : found).map((d) => ({ d, excerpt: search.excerpt(d) }))
+  }, [base, tag, home, tab, search, sort])
   function select(id: string) {
     setIds(ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id])
   }
@@ -199,7 +212,7 @@ export function Library({
                   ['wiki', '위키 문서'],
                   ['raw', '원본 자료'],
                 ].map(([v, t]) => (
-                  <button key={v} aria-pressed={tab === v} onClick={() => setTab(v)}>
+                  <button key={v} aria-pressed={tab === v} onClick={() => update({ tab: v })}>
                     {t}
                   </button>
                 ))}
@@ -208,13 +221,24 @@ export function Library({
               <label className="searchbox">
                 <Search />
                 <input
+                  ref={field}
                   aria-label="목록에서 검색"
                   placeholder="제목, 내용, 태그 검색"
                   value={q}
-                  onChange={(e) => setQ(e.target.value)}
+                  onChange={(e) => update({ q: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && !e.nativeEvent.isComposing) update({ q: '' })
+                  }}
                 />
                 {q && (
-                  <button className="icon" onClick={() => setQ('')} aria-label="검색어 지우기">
+                  <button
+                    className="icon"
+                    onClick={() => {
+                      update({ q: '' })
+                      field.current?.focus()
+                    }}
+                    aria-label="검색어 지우기"
+                  >
                     <X />
                   </button>
                 )}
@@ -222,12 +246,12 @@ export function Library({
             )}
             <div className="row options">
               {!home && !!tags.length && (
-                <label className={'pickfield ' + (selectedTag ? 'highlight' : '')}>
+                <label className={'pickfield ' + (tag ? 'highlight' : '')}>
                   <Filter />
-                  {selectedTag || '태그'}
+                  {tag || '태그'}
                   <select
                     aria-label="태그 필터"
-                    value={selectedTag}
+                    value={tag}
                     onChange={(e) => (e.target.value ? setTag(e.target.value) : resetTag())}
                   >
                     <option value="">전체 태그</option>
@@ -240,7 +264,11 @@ export function Library({
               <label className="pickfield">
                 <ArrowUpDown />
                 {sort === 'name' ? '제목순' : sort === 'updated' ? '수정일순' : '작성일순'}
-                <select aria-label="정렬" value={sort} onChange={(e) => setSort(e.target.value)}>
+                <select
+                  aria-label="정렬"
+                  value={sort}
+                  onChange={(e) => update({ sort: e.target.value })}
+                >
                   <option value="updated">수정일순</option>
                   <option value="created">작성일순</option>
                   <option value="name">제목순</option>
@@ -250,7 +278,7 @@ export function Library({
                 className="icon"
                 aria-label={cards ? '목록 보기' : '카드 보기'}
                 title={cards ? '목록 보기' : '카드 보기'}
-                onClick={() => setCards(!cards)}
+                onClick={() => update({ cards: !cards })}
               >
                 {cards ? <List /> : <LayoutGrid />}
               </button>
@@ -292,7 +320,7 @@ export function Library({
           )}
           {!!shown.length ? (
             <div className={'docs ' + (cards ? 'cards' : '')}>
-              {shown.map((d) => (
+              {shown.map(({ d, excerpt }) => (
                 <div key={d.id} className={'doc ' + (ids.includes(d.id) ? 'checked' : '')}>
                   {pick && (
                     <input
@@ -310,8 +338,12 @@ export function Library({
                   >
                     <DocIcon d={d} />
                     <span className="summary">
-                      <strong>{d.title}</strong>
-                      <small>{snippet(d, q) || '빈 문서'}</small>
+                      <strong>
+                        <SearchText text={d.title} terms={search.terms} />
+                      </strong>
+                      <small>
+                        <SearchText text={excerpt || '빈 문서'} terms={search.terms} />
+                      </small>
                     </span>
                     {d.tags[0] && <span className="tag">{d.tags[0]}</span>}
                     <small className="docdate">{shortDate(d.updated)}</small>
@@ -333,7 +365,7 @@ export function Library({
             <div className="empty">
               {trash ? <Archive /> : page === 'stars' ? <Star /> : <Files />}
               <h3>
-                {q || selectedTag
+                {q || tag
                   ? '일치하는 문서가 없습니다'
                   : trash
                     ? '휴지통이 비어 있습니다'
@@ -341,11 +373,11 @@ export function Library({
                       ? '별표를 누른 문서가 여기에 표시됩니다'
                       : '아직 문서가 없습니다'}
               </h3>
-              {q || selectedTag ? (
+              {q || tag ? (
                 <button
                   className="outline"
                   onClick={() => {
-                    setQ('')
+                    update({ q: '' })
                     resetTag()
                   }}
                 >
