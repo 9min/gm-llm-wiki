@@ -1,0 +1,259 @@
+import {
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  lstatSync,
+} from 'node:fs'
+import { join, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { randomUUID as uuid } from 'node:crypto'
+
+export const defaultHome = resolve(process.env.FOLIO_HOME || join(homedir(), '.folio-wiki'))
+const key = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+export class Problem extends Error {
+  constructor(message, status = 400) {
+    super(message)
+    this.status = status
+  }
+}
+export function check(ok, message, status) {
+  if (!ok) throw new Problem(message, status)
+}
+export function text(value, max = 150) {
+  check(
+    typeof value === 'string' && value.trim() && value.length <= max && !/[\x00-\x1f]/.test(value),
+    '이름이나 제목을 확인하세요. 최대 ' + max + '자까지 가능합니다.',
+  )
+  return value.trim()
+}
+function id(s) {
+  check(typeof s === 'string' && key.test(s), '올바르지 않은 식별자입니다.')
+  return s
+}
+function date(s) {
+  check(
+    typeof s === 'string' && s.length === 24 && Number.isFinite(Date.parse(s)),
+    '날짜를 확인하세요.',
+  )
+  return s
+}
+const now = () => new Date().toISOString()
+const safeRead = (p) => {
+  check(lstatSync(p).isFile(), '일반 파일만 읽을 수 있습니다.')
+  return readFileSync(p, 'utf8')
+}
+function atomic(path, data) {
+  const tmp = path + '.' + uuid() + '.tmp'
+  try {
+    writeFileSync(tmp, data, { flag: 'wx', mode: 0o600, flush: true })
+    renameSync(tmp, path)
+  } finally {
+    rmSync(tmp, { force: true })
+  }
+}
+function metadata(doc) {
+  check(['wiki', 'raw'].includes(doc.kind), '문서 구분을 확인하세요.')
+  check(
+    Array.isArray(doc.tags) &&
+      doc.tags.length <= 15 &&
+      Array.isArray(doc.refs) &&
+      doc.refs.length <= 100,
+    '태그나 연결 수를 확인하세요.',
+  )
+  return {
+    id: id(doc.id),
+    kind: doc.kind,
+    title: text(doc.title, 200),
+    tags: [...new Set(doc.tags.map((t) => text(t, 40)))],
+    refs: [...new Set(doc.refs.map(id))],
+    starred: doc.starred === true,
+    trashed: doc.trashed === true,
+    created: date(doc.created),
+    updated: date(doc.updated),
+    rev: id(doc.rev),
+  }
+}
+function contents(body) {
+  check(
+    typeof body === 'string' && !body.includes('\0') && Buffer.byteLength(body) <= 1024 * 1024,
+    'UTF-8 텍스트만 문서당 1 MB까지 저장할 수 있습니다.',
+  )
+  return body
+}
+function validate(doc) {
+  return { ...metadata(doc), body: contents(doc.body) }
+}
+function validateList(docs) {
+  const ids = new Set(docs.map((d) => d.id))
+  check(
+    ids.size === docs.length && docs.every((d) => d.refs.every((r) => ids.has(r) && r !== d.id)),
+    '연결된 문서가 없거나 중복된 문서입니다.',
+  )
+}
+const filename = (d) => d.kind + '/' + d.id + '-' + d.rev + '.md'
+const summary = (w) => ({
+  id: w.id,
+  name: w.name,
+  created: w.created,
+  count: w.docs.filter((d) => !d.trashed).length,
+})
+function manifest(dir, w) {
+  atomic(
+    join(dir, 'workspace.json'),
+    JSON.stringify({ id: w.id, name: w.name, created: w.created, docs: w.docs.map(metadata) }, null, 2),
+  )
+}
+function writeWorkspace(dir, w) {
+  for (const part of ['wiki', 'raw']) mkdirSync(join(dir, part), { recursive: true, mode: 0o700 })
+  for (const doc of w.docs) atomic(join(dir, filename(doc)), doc.body)
+  manifest(dir, w)
+}
+export function createStore(root = defaultHome, { init = true } = {}) {
+  mkdirSync(root, { recursive: true, mode: 0o700 })
+  function info(wid) {
+    const dir = join(root, id(wid))
+    check(existsSync(dir) && lstatSync(dir).isDirectory(), '워크스페이스를 찾을 수 없습니다.', 404)
+    const w = JSON.parse(safeRead(join(dir, 'workspace.json')))
+    check(w.id === wid, '워크스페이스 ID가 일치하지 않습니다.')
+    for (const part of ['wiki', 'raw'])
+      check(lstatSync(join(dir, part)).isDirectory(), '위키 폴더를 확인하세요.')
+    return { id: wid, name: text(w.name, 48), created: date(w.created), docs: w.docs.map(metadata) }
+  }
+  function list() {
+    return readdirSync(root, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && key.test(e.name))
+      .map((e) => summary(info(e.name)))
+      .sort((a, b) => a.created.localeCompare(b.created))
+  }
+  function read(wid) {
+    const w = info(wid)
+    return {
+      ...w,
+      docs: w.docs.map((doc) => ({ ...doc, body: safeRead(join(root, w.id, filename(doc))) })),
+    }
+  }
+  function unique(name, except) {
+    check(
+      !list().some((w) => w.id !== except && w.name === name),
+      '같은 이름의 워크스페이스가 있습니다.',
+    )
+    return name
+  }
+  function create(name) {
+    const w = { id: uuid(), name: unique(text(name, 48)), created: now(), docs: [] }
+    publish([w])
+    return w
+  }
+  function rename(wid, name) {
+    const w = info(wid)
+    w.name = unique(text(name, 48), wid)
+    manifest(join(root, w.id), w)
+    return read(wid)
+  }
+  // A committed manifest only points at fully written bodies. Stale revisions
+  // from another tab can never silently replace a newer document.
+  function change(wid, items) {
+    const w = info(wid),
+      dir = join(root, w.id),
+      before = new Map(w.docs.map((d) => [d.id, d]))
+    check(
+      Array.isArray(items) && items.length > 0 && items.length <= 30,
+      '한 번에 1~30개까지 저장할 수 있습니다.',
+    )
+    const changes = items.map((item) => {
+      check(item && typeof item === 'object', '문서 내용을 확인하세요.')
+      const old = item.id ? before.get(id(item.id)) : null
+      if (item.id)
+        check(
+          old && item.rev === old.rev,
+          '다른 창에서 문서가 변경되었습니다. 입력 내용을 복사한 뒤 새로고침하세요.',
+          409,
+        )
+      const doc = validate({
+        id: old?.id ?? uuid(),
+        kind: old?.kind ?? item.kind,
+        title: item.title,
+        tags: item.tags ?? [],
+        refs: item.refs ?? [],
+        created: old?.created ?? now(),
+        updated: now(),
+        rev: uuid(),
+        body: item.body,
+        starred: item.starred,
+        trashed: item.trashed,
+      })
+      if (old?.kind === 'raw')
+        check(
+          doc.body === safeRead(join(dir, filename(old))),
+          '보관한 원본의 내용은 변경할 수 없습니다.',
+        )
+      return doc
+    })
+    const replaced = new Set(changes.map((d) => d.id))
+    w.docs = [...changes, ...w.docs.filter((d) => !replaced.has(d.id))]
+    validateList(w.docs)
+    for (const d of changes) atomic(join(dir, filename(d)), d.body)
+    manifest(dir, w)
+    for (const d of changes)
+      if (before.has(d.id)) {
+        try {
+          rmSync(join(dir, filename(before.get(d.id))), { force: true })
+        } catch {
+          /* an obsolete file is safe to leave */
+        }
+      }
+    return changes
+  }
+  function publish(batch) {
+    const stage = join(root, '.import-' + uuid()),
+      moved = []
+    try {
+      for (const w of batch) writeWorkspace(join(stage, w.id), w)
+      for (const w of batch) {
+        renameSync(join(stage, w.id), join(root, w.id))
+        moved.push(w.id)
+      }
+    } catch (err) {
+      for (const wid of moved) rmSync(join(root, wid), { recursive: true, force: true })
+      throw err
+    } finally {
+      rmSync(stage, { recursive: true, force: true })
+    }
+  }
+  function backup(wid) {
+    const workspaces = wid ? [read(wid)] : list().map((w) => read(w.id))
+    return { format: 'folio-wiki', version: 1, exportedAt: now(), workspaces }
+  }
+  function restore(data) {
+    check(
+      data?.format === 'folio-wiki' &&
+        data.version === 1 &&
+        Array.isArray(data.workspaces) &&
+        data.workspaces.length > 0,
+      'Folio 백업 파일을 선택하세요.',
+    )
+    const used = new Set(list().map((w) => w.name))
+    const batch = data.workspaces.map((w) => {
+      check(w && Array.isArray(w.docs), '워크스페이스 형식이 잘못되었습니다.')
+      const base = text(w.name, 48)
+      let name = base,
+        n = 1
+      while (used.has(name)) name = base.slice(0, 35) + ' (복원 ' + n++ + ')'
+      used.add(name)
+      const docs = w.docs.map((d) => {
+        check(d, '문서가 비어 있습니다.')
+        return validate(d)
+      })
+      validateList(docs)
+      return { id: uuid(), created: now(), name, docs }
+    })
+    publish(batch)
+    return batch.map(summary)
+  }
+  if (init && !list().length) create('개인 위키')
+  return { list, read, create, rename, change, backup, restore }
+}
