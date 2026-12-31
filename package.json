@@ -16,20 +16,29 @@
     "codex": "codex",
     "backup": "node server/transfer.mjs backup",
     "restore": "node server/transfer.mjs restore",
-    "test:ui": "npm run build && node tests/ui.mjs && node tests/search-ui.mjs && node tests/resilience-ui.mjs"
+    "test:ui": "npm run build && node tests/ui.mjs && node tests/search-ui.mjs && node tests/resilience-ui.mjs && node tests/documents-ui.mjs"
   },
   "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
     "@openai/codex": "0.180.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/kor": "1.0.0",
     "d3-force": "3.0.1",
     "diff": "8.0.4",
     "lucide-react": "1.98.0",
+    "pdfjs-dist": "6.5.438",
     "pretendard": "1.3.9",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
     "remark-gfm": "4.0.1",
     "remark-parse": "11.0.0",
-    "unified": "11.0.6"
+    "saxes": "6.0.0",
+    "tesseract.js": "7.0.0",
+    "unified": "11.0.6",
+    "word-extractor": "1.0.4",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
+    "yauzl": "3.4.0"
   },
   "devDependencies": {
     "@types/d3-force": "3.0.10",

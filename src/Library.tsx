@@ -29,17 +29,19 @@ import { shortDate, templates, template } from './catalog'
 export function Drop({
   choose,
   paste,
+  automatic,
   small = false,
 }: {
   choose: () => void
   paste?: () => void
+  automatic: boolean
   small?: boolean
 }) {
   return (
     <section className={'drop ' + (small ? 'mini' : '')}>
       <div>
         <h2>{small ? '자료 추가' : '첫 자료를 위키로 만들어 보세요'}</h2>
-        <p>파일을 끌어 놓거나 텍스트를 붙여넣으세요.</p>
+        <p>PDF·Excel·Word를 끌어 놓으면 위키로 정리합니다.</p>
         <div className="row">
           <button className="primary" onClick={choose}>
             <Upload />
@@ -52,7 +54,14 @@ export function Drop({
             </button>
           )}
         </div>
-        {!small && <small>MD · TXT · CSV · JSON · LOG &nbsp; / &nbsp; 파일당 1 MB</small>}
+        <div className="drop-detail">
+          <button className="link" onClick={paste}>
+            {automatic ? <Sparkles /> : <FileInput />}
+            {automatic ? 'Codex 자동 요약 켜짐' : '이 PC에서만 정리'}
+            <ChevronRight />
+          </button>
+          {!small && <small>문서 25 MB · 텍스트 1 MB</small>}
+        </div>
       </div>
       <PaperArt />
     </section>
@@ -112,6 +121,7 @@ export function Library({
   edit,
   go,
   choose,
+  automatic,
   paste,
   ask,
   example,
@@ -129,6 +139,7 @@ export function Library({
   edit: (d?: Draft) => void
   go: (p: Page) => void
   choose: () => void
+  automatic: boolean
   paste: () => void
   ask: (ids: string[]) => void
   example: () => void
@@ -196,7 +207,7 @@ export function Library({
           </button>
         )}
       </div>
-      {home && <Drop choose={choose} paste={paste} small={!empty} />}
+      {home && <Drop choose={choose} paste={paste} automatic={automatic} small={!empty} />}
       {empty ? (
         <>
           <Templates edit={edit} />

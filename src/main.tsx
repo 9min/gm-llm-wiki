@@ -43,6 +43,8 @@ import { preferences, tab } from './preferences'
 import { useDrawerFocus } from './useDrawerFocus'
 import { Palette } from './Palette'
 import { Library, type LibraryView } from './Library'
+import { AutoSummary, ImportResults } from './DocumentImport'
+import { acceptFiles, importBatch, office, type Imported } from './imports'
 import { actions, example, sampleName } from './catalog'
 import {
   api,
@@ -83,7 +85,8 @@ const nav: [Page, LucideIcon][] = [
 ]
 const prefix = 'gm-llm-wiki.'
 const narrow = () => matchMedia('(max-width: 1050px)').matches
-type Modal = 'create' | 'rename' | 'search' | 'import' | 'example' | null
+const autoKey = (id: string) => prefix + 'autoSummary.' + id
+type Modal = 'create' | 'rename' | 'search' | 'import' | 'files' | 'example' | null
 function App() {
   const listViews = useRef(new Map<Page, LibraryView>())
   const [resumed, setResumed] = useState(false)
@@ -123,6 +126,9 @@ function App() {
   const main = useRef<HTMLElement>(null),
     dialog = useRef<HTMLDialogElement>(null)
   const [saving, setSaving] = useState(false)
+  const [automatic, setAutomatic] = useState(false)
+  const [imports, setImports] = useState<Imported[]>([])
+  const importing = useRef<AbortController | null>(null)
   const overlay = mobile && wiki ? (drawer ? 'side' : ai ? 'agent' : null) : null
   useDrawerFocus(overlay)
   const pending = useCallback((state: RequestState) => {
@@ -159,6 +165,7 @@ function App() {
   }
   function show(p: Page) {
     if (wiki && page === 'edit') rememberDraft(wiki.id)
+    if (modal === 'files') setImports([])
     setResumed(false)
     dirty.current = false
     setStamp((v) => v + 1)
@@ -191,6 +198,7 @@ function App() {
     setModal(null)
     setPaste('')
     setPTitle('')
+    setImports([])
   }
   async function load(chosen?: string, landing: Page = 'home') {
     const data = await api<Init>('init')
@@ -211,6 +219,7 @@ function App() {
     listViews.current.clear()
     setInitial(data)
     setWiki(next)
+    setAutomatic(preferences.read(autoKey(next.id)) === 'on')
     setFailure('')
     setTag('')
     const saved = next.id !== wiki?.id ? recoverDraft(next.id) : undefined
@@ -257,6 +266,14 @@ function App() {
     if (modal) dialog.current?.showModal()
     else dialog.current?.close()
   }, [modal])
+  useEffect(() => {
+    const sync = (e: StorageEvent) => {
+      if (wiki && (e.key === null || e.key === autoKey(wiki.id)))
+        setAutomatic(preferences.read(autoKey(wiki.id)) === 'on')
+    }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [wiki?.id])
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (e.isComposing) return
@@ -457,9 +474,65 @@ function App() {
   }
   function takeFiles(files: File[]) {
     if (lock.current || !wiki) return
+    if (files.length > 30) return notify('한 번에 30개까지 가져올 수 있습니다.')
     if ((paste || pTitle) && !confirm('작성하던 텍스트를 닫고 선택한 파일을 가져올까요?')) return
-    ingest(readFiles(files))
+    if (!files.some((f) => office.test(f.name))) return ingest(readFiles(files))
+    setPaste('')
+    setPTitle('')
+    startImport(files)
   }
+  function startImport(files: File[]) {
+    action(async () => {
+      const controller = new AbortController()
+      importing.current = controller
+      openModal('files')
+      try {
+        const items = await importBatch(
+          {
+            workspace: sid,
+            signal: controller.signal,
+            // An empty file list is an explicit one-time request from the results.
+            canSend: () => !files.length || (automatic && preferences.read(autoKey(sid)) === 'on'),
+            report(items, added) {
+              setImports(items)
+              if (added)
+                setWiki((previous) =>
+                  previous && previous.id === sid
+                    ? {
+                        ...previous,
+                        docs: [
+                          ...added,
+                          ...previous.docs.filter((d) => !added.some((item) => item.id === d.id)),
+                        ],
+                      }
+                    : previous,
+                )
+            },
+          },
+          files,
+          imports,
+        )
+        // A cancelled fetch may have reached the manifest commit before the
+        // browser saw the response. Reconcile the listing without losing edits.
+        if (controller.signal.aborted || items.some((item) => item.error))
+          setWiki(await api<Wiki>('read', workspace))
+      } finally {
+        importing.current = null
+      }
+    })
+  }
+  const summarySetting = (
+    <AutoSummary
+      active={automatic}
+      change={(enabled) => {
+        if (preferences.write(autoKey(sid), enabled ? 'on' : undefined)) setAutomatic(enabled)
+        else {
+          setAutomatic(false)
+          notify('브라우저 저장소에 접근할 수 없어 자동 요약을 껐습니다.')
+        }
+      }}
+    />
+  )
   function nameSpace(kind: 'create' | 'rename') {
     if (lock.current) return
     setName(kind === 'rename' ? w.name : '')
@@ -580,6 +653,11 @@ function App() {
             ))}
         </section>
         <section>
+          <h2>문서 자동 정리</h2>
+          <p>PDF·Excel·Word 파일을 놓으면 이 PC에서 위키를 만들고 추출한 원본을 연결합니다.</p>
+          {summarySetting}
+        </section>
+        <section>
           <h2>Codex 연결</h2>
           {initial.warnings?.map((warning) => (
             <p key={warning} className="error">
@@ -592,7 +670,8 @@ function App() {
               : connected
                 ? '로그인되어 있습니다.'
                 : '터미널에서 프로젝트 폴더를 열고 npm run login 을 실행하세요.'}{' '}
-            자료를 확인하고 실행할 때만 요청과 참고 문서가 Codex로 전송됩니다.
+            AI 도우미는 실행 전 보낼 자료를 보여 줍니다. 자동 요약을 켠 파일은 별도 확인 없이
+            전송됩니다.
           </p>
           <button className="outline" onClick={checkLogin}>
             로그인 다시 확인
@@ -708,6 +787,7 @@ function App() {
         edit={editor}
         go={go}
         choose={choose}
+        automatic={automatic}
         paste={bring}
         ask={(ids) => run('wiki-query', ids)}
         example={tryExample}
@@ -743,7 +823,7 @@ function App() {
         multiple
         ref={file}
         type="file"
-        accept=".txt,.md,.markdown,.csv,.json,.log"
+        accept={acceptFiles}
         onChange={(e) => {
           if (e.target.files?.length) takeFiles([...e.target.files])
           e.target.value = ''
@@ -985,13 +1065,17 @@ function App() {
       </aside>
       {drag && !modal && (
         <div className="drag">
-          <Upload /> {w.name}에 파일 놓기
+          <Upload /> {w.name}에 파일 놓기{automatic && ' · PDF·Excel·Word는 Codex로 자동 요약'}
         </div>
       )}
       <dialog
         ref={dialog}
         aria-label={
-          modal === 'search' ? '빠른 검색' : modal === 'import' ? '자료 가져오기' : '워크스페이스 설정'
+          modal === 'search'
+            ? '빠른 검색'
+            : modal === 'import' || modal === 'files'
+              ? '자료 가져오기'
+              : '워크스페이스 설정'
         }
         onCancel={(e) => {
           e.preventDefault()
@@ -1010,6 +1094,17 @@ function App() {
             create={() => editor()}
             bring={bring}
             ask={(q) => run('wiki-query', [], q)}
+          />
+        ) : modal === 'files' ? (
+          <ImportResults
+            items={imports}
+            workspace={w.name}
+            busy={saving}
+            automatic={automatic}
+            stop={() => importing.current?.abort()}
+            close={closeModal}
+            open={open}
+            summarize={() => startImport([])}
           />
         ) : modal === 'import' ? (
           <form
@@ -1043,8 +1138,13 @@ function App() {
             <button type="button" className="importdrop" onClick={choose}>
               <Upload />
               <b>파일 선택 또는 여기에 끌어 놓기</b>
-              <small>MD · TXT · CSV · JSON · LOG / 파일당 1 MB</small>
+              <small>
+                PDF · Excel · Word 25 MB까지 자동 정리
+                <br />
+                MD · TXT · CSV · JSON · LOG 1 MB까지
+              </small>
             </button>
+            {summarySetting}
             <label className="field">
               자료 제목
               <input

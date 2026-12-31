@@ -84,7 +84,9 @@ export async function readFiles(files: File[]): Promise<Draft[]> {
   return Promise.all(
     files.map(async (f) => {
       if (!/\.(md|txt|markdown|csv|json|log)$/i.test(f.name))
-        throw Error(f.name + ' 파일은 지원하지 않습니다. UTF-8 텍스트를 선택하세요.')
+        throw Error(
+          f.name + ' 파일은 지원하지 않습니다. PDF, Excel, Word 또는 UTF-8 텍스트를 선택하세요.',
+        )
       if (f.size > 1048576) throw Error(f.name + ' 파일이 1 MB를 넘습니다.')
       let body
       try {

@@ -636,11 +636,21 @@ main {
   margin: 6px 0 20px;
   font-size: 14px;
 }
-.drop small {
-  font-size: 11.5px;
-  margin-top: 12px;
-  display: block;
-  letter-spacing: 0;
+.drop-detail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 10px;
+}
+.drop-detail small,
+.drop .drop-detail button {
+  font-size: 12px;
+  padding: 0;
+}
+.drop-detail svg {
+  width: 14px;
+  height: 14px;
 }
 .drop > div {
   position: relative;
@@ -1574,6 +1584,64 @@ dialog:has(.palette) {
 }
 .importdrop small {
   font-size: 12px;
+  text-align: center;
+}
+.auto-summary,
+.summary-offer {
+  border-radius: 10px;
+  background: var(--soft);
+  padding: 13px 15px;
+  margin-top: 16px;
+}
+.auto-summary label {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+.auto-summary small,
+.file-results small {
+  display: block;
+  margin: 4px 0 0;
+  font-size: 12.5px;
+}
+.file-results ul {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 12px;
+  max-height: 38dvh;
+  overflow: auto;
+  border-block: 1px solid var(--line);
+}
+.file-results li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 4px;
+  font-size: 14px;
+}
+.file-results li + li {
+  border-top: 1px solid var(--line);
+}
+.file-results li > svg:first-child {
+  color: var(--accent);
+  align-self: start;
+  margin-top: 2px;
+}
+.file-results .error {
+  color: var(--bad);
+}
+.saved-file {
+  color: var(--good);
+}
+.reading-file {
+  animation: spin 1s linear infinite;
+  color: var(--accent);
+}
+.prose hr {
+  margin: 24px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
 }
 .over .importdrop {
   outline: 3px solid var(--accent);
@@ -1953,8 +2021,8 @@ dialog:has(.palette) {
     margin: 5px 0 15px;
     font-size: 13px;
   }
-  .drop small {
-    font-size: 10px;
+  .drop-detail small {
+    flex-basis: 100%;
   }
   .drop button {
     font-size: 13px;

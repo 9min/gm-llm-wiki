@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { join, resolve, extname } from 'node:path'
 import { openBrowser, parsePort } from '../scripts/launch.mjs'
 import { createStore, check, Problem, defaultHome } from './store.mjs'
+import { importFile } from './import.mjs'
 import { getSkills, context, connected, runAgent } from './agent.mjs'
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
 const mime = {
@@ -15,12 +16,18 @@ const mime = {
   '.woff2': 'font/woff2',
   '.png': 'image/png',
 }
-async function json(req) {
+async function json(req, importing) {
   const parts = []
   let size = 0
   for await (const chunk of req) {
     size += chunk.length
-    check(size <= 64 * 1024 * 1024, '64 MB를 넘는 백업은 터미널에서 npm run restore로 복원하세요.', 413)
+    if (importing) check(size <= 34 * 1024 * 1024, '파일당 25 MB까지 가져올 수 있습니다.', 413)
+    else
+      check(
+        size <= 64 * 1024 * 1024,
+        '64 MB를 넘는 백업은 터미널에서 npm run restore로 복원하세요.',
+        413,
+      )
     parts.push(chunk)
   }
   try {
@@ -64,7 +71,7 @@ export function app({ store = createStore(), agent = runAgent, login = connected
           '앱에서 다시 요청하세요.',
           403,
         )
-        const body = await json(req)
+        const body = await json(req, path === '/api/import')
         const wid = body.workspace
         switch (path) {
           case '/api/init': {
@@ -82,6 +89,13 @@ export function app({ store = createStore(), agent = runAgent, login = connected
             return send(store.rename(wid, body.name))
           case '/api/change':
             return send(store.change(wid, body.docs))
+          case '/api/import': {
+            const controller = new AbortController()
+            res.on('close', () => {
+              if (!res.writableEnded) controller.abort()
+            })
+            return send(await importFile(store, body, controller.signal))
+          }
           case '/api/backup':
             return send(store.backup(wid))
           case '/api/restore':

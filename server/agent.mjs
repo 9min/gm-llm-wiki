@@ -161,6 +161,45 @@ export function context(w, body) {
   const pool = selected.length ? selected : rank(docs, q, skill.id === 'wiki-query').slice(0, 12)
   const list = target ? [target, ...pool] : pool
   check(list.length, '일치하는 자료가 없습니다. 검색어를 바꾸거나 참고 문서를 직접 선택하세요.')
+  // An automatic import can summarize a long source in separate reviewed
+  // requests. Keep the original version, hash and exact offset on each part.
+  if (body.range !== undefined) {
+    const { start, end } = body.range || {}
+    const source = list[0]
+    check(
+      skill.id === 'wiki-ingest' &&
+        !target &&
+        selected.length === 1 &&
+        source.kind === 'raw' &&
+        Number.isInteger(start) &&
+        Number.isInteger(end) &&
+        start >= 0 &&
+        end > start &&
+        end <= source.body.length &&
+        end - start <= 60000,
+      '가져올 원본 범위를 확인하세요.',
+    )
+    const part = source.body.slice(start, end)
+    check(part.isWellFormed(), '잘못된 문자 경계입니다.')
+    const { id, rev, bodyHash, title } = source
+    return {
+      sources: [
+        {
+          n: 1,
+          id,
+          rev,
+          bodyHash,
+          title,
+          body: part,
+          offset: start,
+          truncated: part.length < source.body.length,
+        },
+      ],
+      question: q,
+      skill,
+      target,
+    }
+  }
   if (selected.length)
     check(
       list.reduce((total, d) => total + d.body.length, 0) <= 60000,

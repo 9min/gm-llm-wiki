@@ -217,8 +217,33 @@ export function createStore(root = defaultHome, { init = true } = {}) {
   // A committed manifest only points at fully written bodies. Stale revisions
   // from another tab can never silently replace a newer document.
   function change(wid, items) {
-    const w = info(wid),
-      dir = join(root, w.id),
+    return commit(info(wid), items)
+  }
+  function importDocument(wid, raw, wiki) {
+    const w = info(wid)
+    // A repeated drop should open the existing page, including any user edits.
+    for (const source of w.docs) {
+      if (source.trashed || source.kind !== 'raw' || source.title !== raw.title) continue
+      const page = w.docs.find((d) => !d.trashed && d.kind === 'wiki' && d.refs.includes(source.id))
+      if (!page) continue
+      const docs = [source, page].map((doc) => {
+        const body = readBody(join(root, wid), doc)
+        return { ...doc, body, bodyHash: bodyHash(body) }
+      })
+      if (docs[0].body === raw.body) return { docs, duplicate: true }
+    }
+    const docs = commit(
+      w,
+      [
+        { ...raw, kind: 'raw' },
+        { ...wiki, kind: 'wiki' },
+      ],
+      true,
+    )
+    return { docs, duplicate: false }
+  }
+  function commit(w, items, linkImport = false) {
+    const dir = join(root, w.id),
       before = new Map(w.docs.map((d) => [d.id, d]))
     check(
       Array.isArray(items) && items.length > 0 && items.length <= 30,
@@ -257,6 +282,8 @@ export function createStore(root = defaultHome, { init = true } = {}) {
       }
       return { ...doc, bodyHash: bodyHash(doc.body) }
     })
+    // Both files and their source link become visible with one manifest write.
+    if (linkImport) changes[1].refs = [changes[0].id]
     const replaced = new Set(changes.map((d) => d.id))
     // AI proposals keep their reviewed source versions only while being edited.
     // Check them in the same synchronous operation as the document commit.
@@ -341,5 +368,5 @@ export function createStore(root = defaultHome, { init = true } = {}) {
     return batch.map(summary)
   }
   if (init && !list().length) create('개인 위키')
-  return { list, read, create, rename, change, backup, restore }
+  return { list, read, create, rename, change, importDocument, backup, restore }
 }
