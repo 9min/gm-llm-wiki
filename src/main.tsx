@@ -17,6 +17,7 @@ import {
   Check,
   ChevronRight,
   ChevronsUpDown,
+  CircleHelp,
   FolderClosed,
   FolderOpen,
   Home,
@@ -40,6 +41,7 @@ import { Agent, type RequestState } from './Agent'
 import { Editor, Reader } from './Editor'
 import { recoverDraft, rememberDraft } from './draft'
 import { preferences, tab } from './preferences'
+import { lessons, useLearning } from './learning'
 import { useDrawerFocus } from './useDrawerFocus'
 import { Palette } from './Palette'
 import { Library, type LibraryView } from './Library'
@@ -64,6 +66,11 @@ import 'pretendard/dist/web/variable/pretendardvariable.css'
 import './style.css'
 
 const Graph = lazy(() => import('./Graph').then(({ Graph }) => ({ default: Graph })))
+const Guide = lazy(() => import('./Guide').then(({ Guide }) => ({ default: Guide })))
+const Tutorial = lazy(() => import('./Tutorial').then(({ Tutorial }) => ({ default: Tutorial })))
+const ScreenTour = lazy(() =>
+  import('./ScreenTour').then(({ ScreenTour }) => ({ default: ScreenTour })),
+)
 
 const title: Record<Page, string> = {
   home: '홈',
@@ -86,8 +93,20 @@ const nav: [Page, LucideIcon][] = [
 const prefix = 'gm-llm-wiki.'
 const narrow = () => matchMedia('(max-width: 1050px)').matches
 const autoKey = (id: string) => prefix + 'autoSummary.' + id
-type Modal = 'create' | 'rename' | 'search' | 'import' | 'files' | 'example' | null
+const modalTitles = {
+  create: '새 워크스페이스',
+  rename: '워크스페이스 이름 변경',
+  example: '예제 위키 만들기',
+  search: '빠른 검색',
+  import: '자료 가져오기',
+  files: '자료 가져오기',
+  guide: '사용법 가이드',
+  tutorial: '첫 위키 튜토리얼',
+  tour: '화면 둘러보기',
+}
+type Modal = keyof typeof modalTitles | null
 function App() {
+  const learning = useLearning()
   const listViews = useRef(new Map<Page, LibraryView>())
   const [resumed, setResumed] = useState(false)
   const [mobile, setMobile] = useState(narrow)
@@ -192,6 +211,20 @@ function App() {
     setDrawer(false)
     setModal(m)
   }
+  function guide() {
+    if (!lock.current) openModal('guide')
+  }
+  function tour() {
+    if (lock.current) return
+    setToast('')
+    if (narrow()) setAi(false)
+    openModal('tour')
+  }
+  function tutorial() {
+    if (lock.current) return
+    if (learning.step === lessons.length) learning.jump(0)
+    openModal('tutorial')
+  }
   function closeModal() {
     if (lock.current) return
     if (modal === 'import' && (paste || pTitle) && !confirm('작성 중인 자료를 지울까요?')) return
@@ -263,8 +296,10 @@ function App() {
     }
   }, [])
   useEffect(() => {
-    if (modal) dialog.current?.showModal()
-    else dialog.current?.close()
+    if (modal) {
+      dialog.current?.showModal()
+      dialog.current?.scrollTo(0, 0)
+    } else dialog.current?.close()
   }, [modal])
   useEffect(() => {
     const sync = (e: StorageEvent) => {
@@ -287,6 +322,20 @@ function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && !modal) {
         e.preventDefault()
         openModal('search')
+      }
+      if (
+        e.key === '?' &&
+        !modal &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !(
+          e.target instanceof HTMLElement &&
+          (e.target.isContentEditable || e.target.closest('input,textarea,select'))
+        )
+      ) {
+        e.preventDefault()
+        guide()
       }
     }
     const leave = (e: BeforeUnloadEvent) => {
@@ -779,6 +828,19 @@ function App() {
     content = (
       <Library
         key={w.id + page}
+        intro={
+          learning.welcome
+            ? {
+                step: learning.step,
+                start: tutorial,
+                tour,
+                hide: () => {
+                  learning.hide()
+                  notify('왼쪽 메뉴의 사용법 가이드에서 언제든 연습할 수 있습니다.')
+                },
+              }
+            : undefined
+        }
         views={listViews.current}
         page={page}
         docs={w.docs}
@@ -867,6 +929,7 @@ function App() {
         <div className="switcher" ref={switcher}>
           <button
             className="space"
+            data-tour="space"
             aria-expanded={menu}
             aria-label="워크스페이스 선택"
             onClick={() => setMenu(!menu)}
@@ -902,7 +965,7 @@ function App() {
             </div>
           )}
         </div>
-        <button className="find" onClick={() => openModal('search')}>
+        <button className="find" data-tour="search" onClick={() => openModal('search')}>
           <Search />
           검색<kbd>{/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>
         </button>
@@ -962,6 +1025,15 @@ function App() {
           )}
         </div>
         <nav className="bottom">
+          <button
+            className="navitem help-trigger"
+            aria-label="사용법 가이드"
+            aria-keyshortcuts="?"
+            onClick={guide}
+          >
+            <CircleHelp />
+            사용법 가이드<kbd aria-hidden="true">?</kbd>
+          </button>
           {navButton('trash', Trash2)}
           <div className="line">
             {navButton('settings', Settings2)}
@@ -980,6 +1052,7 @@ function App() {
         <header>
           <button
             className="icon menubutton"
+            data-tour="space"
             aria-label="메뉴 열기"
             onClick={() => {
               setSmall(false)
@@ -998,18 +1071,37 @@ function App() {
             <span>{page === 'read' ? doc?.title : title[page]}</span>
           </div>
           <div className="row">
-            <button className="icon topsearch" aria-label="검색" onClick={() => openModal('search')}>
+            <button
+              className="icon compact-help"
+              onClick={guide}
+              aria-label="사용법 가이드"
+              title="사용법 가이드"
+            >
+              <CircleHelp />
+            </button>
+            <button
+              className="icon topsearch"
+              data-tour="search"
+              aria-label="검색"
+              onClick={() => openModal('search')}
+            >
               <Search />
             </button>
-            <button className="outline" aria-label="자료 가져오기" onClick={bring}>
+            <button className="outline" data-tour="import" aria-label="자료 가져오기" onClick={bring}>
               <Upload />
               <span>가져오기</span>
             </button>
-            <button className="primary" aria-label="새 문서" onClick={() => editor()}>
+            <button
+              className="primary"
+              data-tour="create"
+              aria-label="새 문서"
+              onClick={() => editor()}
+            >
               <Plus />새 문서
             </button>
             <button
               className="icon topai"
+              data-tour="ai"
               aria-label="AI 도우미 열기"
               title="AI 도우미 열기"
               onClick={() => setPanel(true)}
@@ -1046,7 +1138,7 @@ function App() {
         ) : (
           <>
             <div className="ai-head line">
-              <h2>
+              <h2 data-tour="ai">
                 <Sparkles /> AI 도우미
               </h2>
               <button className="icon" aria-label="AI 패널 닫기" onClick={() => setPanel(false)}>
@@ -1070,13 +1162,7 @@ function App() {
       )}
       <dialog
         ref={dialog}
-        aria-label={
-          modal === 'search'
-            ? '빠른 검색'
-            : modal === 'import' || modal === 'files'
-              ? '자료 가져오기'
-              : '워크스페이스 설정'
-        }
+        aria-label={modal ? modalTitles[modal] : undefined}
         onCancel={(e) => {
           e.preventDefault()
           closeModal()
@@ -1085,7 +1171,66 @@ function App() {
           if (e.target === dialog.current) closeModal()
         }}
       >
-        {modal === 'search' ? (
+        {modal === 'guide' || modal === 'tutorial' || modal === 'tour' ? (
+          <Suspense
+            fallback={
+              <p className="pad" role="status">
+                사용법을 여는 중…
+              </p>
+            }
+          >
+            {modal === 'tour' ? (
+              <ScreenTour close={closeModal} />
+            ) : modal === 'tutorial' ? (
+              <Tutorial
+                step={learning.step}
+                jump={learning.jump}
+                guide={guide}
+                close={closeModal}
+                bring={bring}
+              />
+            ) : (
+              <Guide
+                page={page}
+                raw={page === 'read' ? doc?.kind === 'raw' : !!raw.length}
+                hasWiki={!!pages.length}
+                step={learning.step}
+                start={tutorial}
+                tour={tour}
+                close={closeModal}
+                actions={{
+                  example: [exampleLabel, tryExample],
+                  import: ['자료 가져오기', bring],
+                  new:
+                    page === 'edit'
+                      ? ['편집 화면으로 돌아가기', closeModal]
+                      : ['새 문서 작성', () => editor()],
+                  search: ['빠른 검색 열기', () => openModal('search')],
+                  agent: [
+                    'AI 도우미 열기',
+                    () => {
+                      closeModal()
+                      setPanel(true)
+                    },
+                  ],
+                  settings: ['설정 및 백업 열기', () => go('settings')],
+                  workspace: [
+                    '워크스페이스 목록 열기',
+                    () => {
+                      closeModal()
+                      if (narrow()) {
+                        setAi(false)
+                        setDrawer(true)
+                      } else setSmall(false)
+                      setMenu(true)
+                      requestAnimationFrame(() => switcher.current?.querySelector('button')?.focus())
+                    },
+                  ],
+                }}
+              />
+            )}
+          </Suspense>
+        ) : modal === 'search' ? (
           <Palette
             docs={w.docs}
             close={closeModal}
@@ -1093,6 +1238,7 @@ function App() {
             go={go}
             create={() => editor()}
             bring={bring}
+            guide={guide}
             ask={(q) => run('wiki-query', [], q)}
           />
         ) : modal === 'files' ? (

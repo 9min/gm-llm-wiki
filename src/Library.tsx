@@ -19,12 +19,43 @@ import {
   Archive,
   Network,
   ArrowUpDown,
+  Route,
 } from 'lucide-react'
 import { PaperArt } from './Art'
 import type { Doc, Draft, Page } from './core'
 import { searchFor } from './search'
 import { SearchText } from './SearchText'
 import { shortDate, templates, template } from './catalog'
+import { lessons, tutorialLabel } from './learning'
+
+type Introduction = { step: number; start: () => void; tour: () => void; hide: () => void }
+
+function Introduction({ step, start, hide, tour }: Introduction) {
+  return (
+    <section className="intro" aria-label="처음 사용 안내">
+      <Route aria-hidden="true" />
+      <div>
+        <b>{step ? '하던 연습을 이어가세요' : '처음이라면 예제로 시작해 보세요'}</b>
+        <small>
+          {step
+            ? step + 1 + '단계 · ' + lessons[step]
+            : '회의 메모를 위키로 만드는 6단계 실습 · 로그인 없이 가능'}
+        </small>
+      </div>
+      <div className="row">
+        <button className="outline" onClick={start}>
+          {tutorialLabel(step)} <ArrowRight />
+        </button>
+        <button className="link" onClick={tour}>
+          화면 둘러보기
+        </button>
+      </div>
+      <button className="icon" onClick={hide} aria-label="시작 안내 숨기기" title="시작 안내 숨기기">
+        <X />
+      </button>
+    </section>
+  )
+}
 
 export function Drop({
   choose,
@@ -113,6 +144,7 @@ export function DocIcon({ d }: { d: Doc }) {
 }
 export type LibraryView = { q: string; sort: string; cards: boolean; tab: string }
 export function Library({
+  intro,
   views,
   docs,
   page,
@@ -131,6 +163,7 @@ export function Library({
   setTag,
   children,
 }: {
+  intro?: Introduction
   views: Map<Page, LibraryView>
   docs: Doc[]
   page: Page
@@ -207,6 +240,7 @@ export function Library({
           </button>
         )}
       </div>
+      {home && intro && <Introduction {...intro} />}
       {home && <Drop choose={choose} paste={paste} automatic={automatic} small={!empty} />}
       {empty ? (
         <>

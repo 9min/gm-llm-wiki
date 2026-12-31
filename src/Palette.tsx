@@ -6,6 +6,7 @@ import {
   Search,
   Plus,
   FileInput,
+  CircleHelp,
   Network,
   Settings2,
   Sparkles,
@@ -24,6 +25,7 @@ export function Palette({
   go,
   create,
   bring,
+  guide,
   ask,
 }: {
   docs: Doc[]
@@ -32,6 +34,7 @@ export function Palette({
   go: (p: Page) => void
   create: () => void
   bring: () => void
+  guide: () => void
   ask: (q: string) => void
 }) {
   const [q, setQ] = useState(''),
@@ -44,6 +47,7 @@ export function Palette({
     ['지식 그래프', Network, () => go('graph')],
     ['즐겨찾기', Star, () => go('stars')],
     ['설정 및 백업', Settings2, () => go('settings')],
+    ['사용법 가이드', CircleHelp, guide],
   ]
   const query = q.trim()
   const { count, found, terms } = useMemo(() => {

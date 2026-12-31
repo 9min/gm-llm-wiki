@@ -267,7 +267,7 @@ export function Agent({
   return (
     <>
       <div className="ai-head line">
-        <h2>
+        <h2 data-tour="ai">
           <Sparkles />
           AI 도우미
         </h2>
