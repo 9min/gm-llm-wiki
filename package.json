@@ -11,6 +11,7 @@
     "start": "node scripts/start.mjs",
     "serve": "node server/index.mjs",
     "test": "node --test tests/*.test.mjs",
+    "test:codex": "node tests/codex-live.mjs --live",
     "login": "codex login",
     "codex": "codex",
     "backup": "node server/transfer.mjs backup",

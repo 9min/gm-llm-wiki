@@ -213,9 +213,15 @@ export function Agent({
   }
   function apply() {
     if (!result || !preview || stale) return
+    const refs = [...new Set([...(current?.refs || []), ...preview.map((s) => s.id)])].filter(
+      (i) => i !== target,
+    )
     const body = citeMarkdown(result.body, (n) => {
       const ref = preview[n - 1]
-      return ref && ref.id !== target ? '[[' + n + ']](#source-' + ref.id + ')' : undefined
+      if (!ref) return
+      // The pre-edit version is visible during review but is not a linked source after saving.
+      if (ref.id === target) return '(수정 전 본문)'
+      return '[[' + (refs.indexOf(ref.id) + 1) + ']](#source-' + ref.id + ')'
     })
     edit({
       ...blank(),
@@ -227,9 +233,7 @@ export function Agent({
         .filter((s) => s.id !== target)
         .map(({ id, rev, bodyHash }) => ({ id, rev, bodyHash })),
       tags: [...new Set([...(current?.tags || []), ...result.tags])].slice(0, 15),
-      refs: [...new Set([...(current?.refs || []), ...preview.map((s) => s.id)])].filter(
-        (i) => i !== target,
-      ),
+      refs,
     })
   }
   async function copy() {

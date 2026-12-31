@@ -17,7 +17,7 @@ const server = app({
     calls++
     return {
       title: '시험 배포 일정',
-      body: '## 결정 사항\n\n금요일에 시험 배포합니다. [' + ctx.sources.length + ']',
+      body: '## 결정 사항\n\n금요일에 시험 배포합니다. [1][' + ctx.sources.length + ']',
       tags: ['배포'],
     }
   },
@@ -109,7 +109,10 @@ try {
   assert((await page.locator('.diff .del').allTextContents()).join(' ').includes('환경 확인'))
   assert((await page.locator('.diff .add').allTextContents()).join(' ').includes('시험 배포'))
   await click('본문 보기')
-  await page.locator('.citation').click()
+  await page.locator('.reply .citation').first().click()
+  await heading('[1] 배포 체크리스트')
+  await click('← 답변으로')
+  await page.locator('.reply .citation').nth(1).click()
   await heading('[2] 일정.txt')
   await click('← 답변으로')
   assert.equal(calls, 1)
@@ -120,8 +123,10 @@ try {
       .body.includes('환경 확인'),
   )
   await click('수정안 검토')
+  assert.match(await textField('문서 본문').inputValue(), /\(수정 전 본문\)\[\[1\]\]\(#source-/)
   await click('저장')
   await heading('배포 체크리스트')
+  assert.deepEqual(await page.locator('.reader .citation').allInnerTexts(), ['[1]'])
   await page.locator('.reader .citation').click()
   await heading('일정.txt')
   console.log('✓ editor, split preview, drag and drop, review, diff, inline citations and approval')
