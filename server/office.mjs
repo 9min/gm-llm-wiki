@@ -141,10 +141,17 @@ function spreadsheet(bytes, doc) {
       '시트의 행 또는 열이 너무 많습니다. 표를 나누어 가져오세요.',
     )
     const ordered = [...columns].sort((a, b) => a - b)
-    const rows = [...cells]
-      .sort(([a], [b]) => a - b)
-      .map(([, row]) => ordered.map((c) => row.get(c) || ''))
-    doc.table(rows, name)
+    const lines = [...cells].sort(([a], [b]) => a - b)
+    const rows = lines.map(([, row]) => ordered.map((c) => row.get(c) || ''))
+    // Workbooks often start with a merged title and a note above the field names.
+    // Only move full-width, single-value rows if a tabular header follows.
+    const merged = new Set(
+      (sheet['!merges'] || [])
+        .filter(({ s, e }) => s.r === e.r && s.c === ordered[0] && e.c >= ordered.at(-1) && e.c > s.c)
+        .map(({ s }) => s.r),
+    )
+    const header = lines.findIndex(([r, row]) => row.size > 1 || !merged.has(r))
+    doc.table(rows, name, header > 0 && lines[header][1].size > 1 ? header : 0)
   }
 }
 

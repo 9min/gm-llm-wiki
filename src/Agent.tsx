@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
-  ArrowUp,
   Check,
   ChevronDown,
   ChevronRight,
@@ -120,12 +119,41 @@ export function Agent({
   const [explicit, setExplicit] = useState(!!job.ids.length || !!job.question)
   const welcome = !explicit && id === 'wiki-query' && !ids.length
   const didStart = useRef(false)
+  const returnPoint = useRef<{ top: number; link: number } | null>(null)
+  const sourceLinks = '.reply .citation, .sources button'
+  function inspectSource(n: number) {
+    const panel = scroll.current
+    if (panel)
+      returnPoint.current = {
+        top: panel.scrollTop,
+        link: Array.from(panel.querySelectorAll(sourceLinks)).indexOf(document.activeElement!),
+      }
+    setSource(n)
+  }
   useEffect(() => () => cancel.current?.abort(), [])
-  useEffect(() => {
-    if (result || picking || preview || source) scroll.current?.scrollTo(0, 0)
+  useLayoutEffect(() => {
+    const panel = scroll.current
+    if (!panel) return
+    if (source) {
+      panel.scrollTo(0, 0)
+      panel.querySelector<HTMLButtonElement>('.source-back')?.focus({ preventScroll: true })
+    } else if (returnPoint.current && preview) {
+      const { top, link } = returnPoint.current
+      panel.scrollTo(0, top)
+      panel.querySelectorAll<HTMLButtonElement>(sourceLinks)[link]?.focus({ preventScroll: true })
+      returnPoint.current = null
+    } else {
+      returnPoint.current = null
+      if (result || picking || preview) panel.scrollTo(0, 0)
+    }
   }, [result, picking, preview, source])
   useEffect(() => {
-    if (!didStart.current && job.ids.length && id === 'wiki-ingest') input.current?.focus()
+    if (
+      !didStart.current &&
+      job.ids.length &&
+      (id === 'wiki-ingest' || (id === 'wiki-query' && matchMedia('(pointer: fine)').matches))
+    )
+      input.current?.focus()
     didStart.current = true
   }, [])
   function reset() {
@@ -311,6 +339,9 @@ export function Agent({
                 선택 해제
               </button>
             </div>
+            {!ids.length && !draft && (
+              <div className="hint">직접 선택한 자료가 없으면 현재 위키에서 자동 검색합니다.</div>
+            )}
             {docs
               .filter((d) => d.id !== target && matches(d, filter))
               .map((d) => (
@@ -334,7 +365,7 @@ export function Agent({
           </section>
         ) : used ? (
           <section>
-            <button className="link" onClick={() => setSource(0)}>
+            <button className="link source-back" onClick={() => setSource(0)}>
               ← {result ? '답변' : '자료 확인'}으로
             </button>
             <h3 className="source-title">
@@ -371,7 +402,7 @@ export function Agent({
                 {current && diff ? (
                   <Changes before={current.body} after={result.body} />
                 ) : (
-                  <Prose body={result.body} cite={setSource} total={preview.length} />
+                  <Prose body={result.body} cite={inspectSource} total={preview.length} />
                 )}
                 <button className="link" onClick={copy}>
                   <Clipboard />
@@ -383,14 +414,29 @@ export function Agent({
                 <LoaderCircle className="spin" /> Codex가 작성 중입니다
               </p>
             ) : (
-              <h3>보낼 자료를 확인하세요</h3>
+              <div className="line">
+                <h3>보낼 자료를 확인하세요</h3>
+                {!stale && (
+                  <button
+                    className="link"
+                    onClick={() => {
+                      setIds(preview.filter((s) => s.id !== target).map((s) => s.id))
+                      reset()
+                      setExplicit(true)
+                      setPicking(true)
+                    }}
+                  >
+                    자료 선택 변경
+                  </button>
+                )}
+              </div>
             )}
             <div className="sources">
               <small>
                 {result ? '참고 문서' : '전송 범위'} · {preview.length}개
               </small>
               {preview.map((s) => (
-                <button key={s.id} onClick={() => setSource(s.n)}>
+                <button key={s.id} onClick={() => inspectSource(s.n)}>
                   <span>{s.n}</span>
                   <b>{s.title}</b>
                   <small>
@@ -463,7 +509,11 @@ export function Agent({
                 {menu ? (
                   <div className="skill-menu">{choices}</div>
                 ) : (
-                  <p className="hint">{skill.description}</p>
+                  <p className="hint">
+                    {id === 'wiki-query' && ids.length
+                      ? '선택한 자료 ' + ids.length + '개만 참고합니다.'
+                      : skill.description}
+                  </p>
                 )}
                 {draft && (
                   <label className="field">
@@ -479,6 +529,28 @@ export function Agent({
                         ))}
                     </select>
                   </label>
+                )}
+                {id === 'wiki-query' && ids.length > 0 && !question && !menu && (
+                  <div className="ask-examples">
+                    <div className="skill-title">질문 예시</div>
+                    {[
+                      '무엇이 결정됐고 아직 미정인 것은 뭐야?',
+                      '남은 작업과 담당자, 기한을 표로 정리해 줘.',
+                      '자료 사이에 서로 다른 내용이 있어?',
+                    ].map((text) => (
+                      <button
+                        key={text}
+                        onClick={() => {
+                          setQuestion(text)
+                          setError('')
+                          input.current?.focus()
+                        }}
+                      >
+                        {text}
+                        <ArrowUpRight />
+                      </button>
+                    ))}
+                  </div>
                 )}
               </>
             )}
@@ -585,7 +657,8 @@ export function Agent({
                 onClick={run}
                 disabled={!question.trim()}
               >
-                <ArrowUp />
+                {askButton}
+                <ArrowRight />
               </button>
             </div>
           </div>

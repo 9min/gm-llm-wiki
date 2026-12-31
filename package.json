@@ -16,7 +16,7 @@
     "codex": "codex",
     "backup": "node server/transfer.mjs backup",
     "restore": "node server/transfer.mjs restore",
-    "test:ui": "npm run build && node tests/ui.mjs && node tests/search-ui.mjs && node tests/resilience-ui.mjs && node tests/documents-ui.mjs && node tests/help-ui.mjs"
+    "test:ui": "npm run build && node tests/ui.mjs && node tests/search-ui.mjs && node tests/resilience-ui.mjs && node tests/documents-ui.mjs && node tests/morae-ui.mjs && node tests/help-ui.mjs"
   },
   "dependencies": {
     "@napi-rs/canvas": "1.2.1",

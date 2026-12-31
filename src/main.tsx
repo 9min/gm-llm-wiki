@@ -47,7 +47,7 @@ import { Palette } from './Palette'
 import { Library, type LibraryView } from './Library'
 import { AutoSummary, ImportResults } from './DocumentImport'
 import { acceptFiles, importBatch, office, type Imported } from './imports'
-import { actions, example, sampleName } from './catalog'
+import { actions, sampleName } from './catalog'
 import {
   api,
   blank,
@@ -460,6 +460,7 @@ function App() {
     (a, b) => actions.findIndex((s) => s.id === a.id) - actions.findIndex((s) => s.id === b.id),
   )
   const sample = initial.workspaces.find((s) => s.name === sampleName)
+  const morae = initial.workspaces.find((s) => s.name === '예제 · 모래픽 출시 점검')
   const exampleLabel = sample ? '예제 위키 열기' : '예제 위키 만들기'
   function tryExample() {
     if (sample) {
@@ -495,12 +496,13 @@ function App() {
     reviewing.current = fromAgent ? agentKey : -1
   }
   function run(skill: string, ids: string[] = [], question?: string) {
-    if (!allowPrompt()) return
+    if (!allowPrompt()) return false
     requestState.current = 'idle'
     reviewing.current = -1
     setJob({ skill, ids, question })
     setAgentKey((v) => v + 1)
     setPanel(true)
+    return true
   }
   function ingest(docs: Draft[] | Promise<Draft[]>) {
     action(async () => {
@@ -1209,6 +1211,20 @@ function App() {
                 close={closeModal}
                 actions={{
                   example: [exampleLabel, tryExample],
+                  morae: [
+                    morae ? '모래픽 예제 위키 열기' : '모래픽 예제 위키 만들기',
+                    () => {
+                      if (!allowed(true)) return
+                      if (morae) return action(() => load(morae.id))
+                      if (confirm('모래픽 예제 위키를 별도 워크스페이스에 만들까요?')) {
+                        action(async () => {
+                          const { default: data } = await import('../examples/morae-wiki.json')
+                          const [created] = await api<{ id: string }[]>('restore', { data })
+                          await load(created.id)
+                        })
+                      }
+                    },
+                  ],
                   import: ['자료 가져오기', bring],
                   new:
                     page === 'edit'
@@ -1260,6 +1276,13 @@ function App() {
             close={closeModal}
             open={open}
             summarize={() => startImport([])}
+            ask={
+              skills.some((s) => s.id === 'wiki-query')
+                ? (ids) => {
+                    if (run('wiki-query', ids)) closeModal()
+                  }
+                : undefined
+            }
           />
         ) : modal === 'import' ? (
           <form
@@ -1341,6 +1364,7 @@ function App() {
                 onClick={() => {
                   if (allowed(true))
                     action(async () => {
+                      const { example } = await import('./example')
                       const [s] = await api<{ id: string }[]>('restore', { data: example() })
                       await load(s.id, 'graph')
                     })

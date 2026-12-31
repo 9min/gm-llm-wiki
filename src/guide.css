@@ -133,6 +133,21 @@ dialog:has(.guide, .tutorial) {
   margin-top: 20px;
   color: var(--accent);
 }
+.example-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.example-files a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  text-underline-offset: 3px;
+  padding: 6px 0;
+}
 .lesson-layout {
   grid-template-columns: 210px minmax(0, 1fr);
   min-height: 510px;

@@ -17,6 +17,23 @@ const page = (id, body) => ({
 })
 const query = { skill: 'wiki-query', question: '재고 정산은 언제?', ids: [] }
 
+test('a percentage or time in a question does not select unrelated individual digits', () => {
+  const docs = [
+    page('ops', '오류율 1.5%'),
+    page('schedule', '시작 14:30'),
+    page('counts', '1건 5회 14일 30명'),
+  ]
+  for (const [question, id] of [
+    ['1.5%로', 'ops'],
+    ['14:30에', 'schedule'],
+  ]) {
+    assert.deepEqual(
+      context({ docs }, { ...query, question }).sources.map((s) => s.id),
+      [id],
+    )
+  }
+})
+
 test('query excludes unrelated notes and asks for manual selection when no term matches', () => {
   const wiki = { docs: [page('match', '내역'), { ...page('other', '비공개'), title: '인사' }] }
   const ctx = context(wiki, query)

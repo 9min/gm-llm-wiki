@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -22,7 +22,8 @@ import { SearchText } from './SearchText'
 import type { Page } from './core'
 import './guide.css'
 
-type Action = 'example' | 'import' | 'new' | 'agent' | 'search' | 'workspace' | 'settings'
+const MoraeFiles = lazy(() => import('./MoraeFiles'))
+type Action = 'example' | 'morae' | 'import' | 'new' | 'agent' | 'search' | 'workspace' | 'settings'
 type Topic = {
   id: string
   label: string
@@ -66,6 +67,21 @@ const topics: Topic[] = [
     keywords: '업로드 드롭 드래그 엑셀 워드 doc docx xlsx xls xlsm 붙여넣기 추가',
   },
   {
+    id: 'morae',
+    label: '업무 파일로 실습하기',
+    icon: HardDriveDownload,
+    title: '모래픽은 예정대로 출시할 수 있을까요?',
+    steps: [
+      '위 세 파일을 내려받고 가이드를 닫으세요. 왼쪽 위에서 연습용 워크스페이스를 새로 만들고 홈에 파일을 함께 끌어 놓으세요.',
+      '‘원본 3개로 질문’을 누르고 “1월 13일 저녁 기준으로 오픈해도 될까? 남은 작업과 담당자, 기한을 알려줘.”라고 입력하세요.',
+      '‘참고 자료 확인’에서 세 파일을 확인하고 ‘Codex 실행’을 누르세요. 인용 번호를 눌러 변경 회의록의 일정과 Excel의 작업 상태를 확인하세요.',
+      '‘문서로 편집’에서 답변을 검토하고 저장하세요. 예산만 물을 때는 ‘자료 선택 변경’에서 Excel만 남겨 보세요.',
+    ],
+    tip: '직접 실행하면 Codex 사용량이 적용됩니다. 모래픽 예제 위키에는 가상의 원본 3개와 위키 문서 3개, 실제 Codex 답변 3개가 담겨 있습니다. 별도 공간에서 로그인 없이 살펴볼 수 있습니다.',
+    action: 'morae',
+    keywords: '모래픽 출시 계획 예산 변경 회의록 준비 현황 PDF Word Excel 예제 다운로드',
+  },
+  {
     id: 'edit',
     label: '문서 작성과 편집',
     icon: PenLine,
@@ -103,7 +119,8 @@ const topics: Topic[] = [
     steps: [
       '오른쪽 AI 도우미에서 ‘위키에 질문’을 누르세요. 패널이 닫혀 있으면 상단의 별 모양 버튼으로 엽니다.',
       '“시험 배포는 언제고 누가 담당해?”처럼 고유한 단어를 넣어 질문하세요. 현재 위키에서 자료를 찾거나 직접 첨부할 수 있습니다.',
-      '‘참고 자료 확인’에서 범위를 확인하고 ‘Codex 실행’을 누르세요. 답변의 인용 번호를 눌러 원문과 대조합니다.',
+      '‘참고 자료 확인’에서 보낼 내용을 검토하세요. ‘자료 선택 변경’으로 범위를 조정한 뒤 다시 확인할 수 있습니다.',
+      '‘Codex 실행’을 누르고 답변의 인용 번호로 원문과 대조하세요. ‘답변으로’를 누르면 읽던 곳으로 돌아갑니다.',
       '정보가 서로 다르면 ‘지식 점검’, 새 팀에서 더 알아볼 일을 찾을 때는 ‘온보딩 점검’을 사용하세요.',
     ],
     tip: '원하는 자료가 검색되지 않으면 질문 표현을 바꾸거나 문서를 직접 첨부하세요. 직접 선택은 최대 12개이며 보완할 문서를 포함해 총 60,000자까지입니다.',
@@ -347,6 +364,11 @@ export function Guide(props: Props) {
             </div>
             {practiceHint && <p className="practice-hint">{practiceTips[step][1]}</p>}
             <h3>{highlight(topic.title)}</h3>
+            {topic.id === 'morae' && (
+              <Suspense fallback={<p>예제 파일을 준비하고 있습니다.</p>}>
+                <MoraeFiles />
+              </Suspense>
+            )}
             <ol>
               {topic.steps.map((line) => (
                 <li key={line}>{highlight(line)}</li>

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PDFDocument, createCanvas } from '@napi-rs/canvas'
@@ -46,6 +46,42 @@ test('DOCX preserves headings and tables, skips comments and deleted or hidden r
   assert.equal(store.read(other).docs.length, 2)
   const restored = store.restore(store.backup(id))[0]
   assert.deepEqual(store.read(restored.id).docs, store.read(id).docs)
+})
+
+test('office launch example preserves decision evidence and selects one copy of each untouched import', async (t) => {
+  const { store, id, load } = setup(t)
+  const names = ['01_모래픽_출시계획.pdf', '02_모래픽_변경회의록.docx', '03_모래픽_준비현황.xlsx']
+  const bytes = (name) => readFileSync(new URL('../examples/morae/' + name, import.meta.url))
+  const pairs = []
+  for (const name of names) pairs.push((await load(name, bytes(name))).docs)
+  const [[plan], [minutes], [sheet, table]] = pairs
+  assert.match(plan.body, /5분 연속 1\.5% 이상/)
+  assert.match(minutes.body, /1월 15일 금요일 14:30[\s\S]+40곳으로 확정/)
+  assert.match(sheet.body, /MP-72\t필수\t취소 시나리오 재검증\t김유진/)
+  assert.match(table.body, /\| 번호 \| 구분 \| 작업 \| 담당자 [^\n]+\n\| --- \|/)
+  assert.match(table.body, /\| 항목 \| 배정액 \| 집행액 \| 잔액 \| 집행 용도 \|\n\| --- \|/)
+  assert.match(table.body, /\| 합계 \| 3,800,000 \| 2,460,000 \| 1,340,000 \|/)
+  const sources = (wid, ids = []) =>
+    context(store.read(wid), { skill: 'wiki-query', question: '모래픽', ids }).sources.map((s) => s.id)
+  const originals = [plan.id, minutes.id, sheet.id]
+  assert.deepEqual(new Set(sources(id)), new Set(originals))
+  assert.deepEqual(sources(id, [table.id, sheet.id]), [table.id, sheet.id])
+  const [restored] = store.restore(store.backup(id))
+  assert.deepEqual(new Set(sources(restored.id)), new Set(originals))
+  const [edit] = store.change(id, [
+    { ...table, title: '모래픽 출시 점검', body: table.body + '\n\n수기 메모' },
+  ])
+  assert.deepEqual(new Set(sources(id)), new Set([...originals, edit.id]))
+  store.change(id, [
+    { kind: 'wiki', title: '모래픽 종합 답변', body: '인용 [1]', refs: originals },
+    { kind: 'wiki', title: '모래픽 예산 답변', body: '인용 [1]', refs: [sheet.id] },
+  ])
+  for (const [raw, page] of pairs) {
+    const repeat = await load(raw.title, bytes(raw.title))
+    assert.equal(repeat.duplicate, true)
+    assert.deepEqual(repeat.docs, [raw, page.id === edit.id ? edit : page])
+  }
+  assert.equal(store.read(id).docs.length, 8)
 })
 
 test('Excel imports visible sheets, displayed values and cached formulas in XLSX, XLSM and XLS', async (t) => {

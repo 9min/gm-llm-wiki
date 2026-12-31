@@ -50,13 +50,13 @@ function document(format) {
       if (quotes.size === 5) break
     }
   }
-  function table(rows, label = '') {
+  function table(rows, label = '', headerIndex = 0) {
     if (!rows.length) return
     const width = rows.reduce((n, row) => Math.max(row.length, n), 0)
     if (!width) return
     const columns = Math.min(30, width)
     const preview = rows
-      .slice(0, 101)
+      .slice(headerIndex, headerIndex + 101)
       .map(
         (row) =>
           '| ' +
@@ -67,15 +67,19 @@ function document(format) {
       )
     preview.splice(1, 0, '|' + ' --- |'.repeat(columns))
     const note =
-      width > columns || rows.length > 101
+      width > columns || rows.length - headerIndex > 101
         ? '\n\n> 표의 앞부분만 표시했습니다. 연결된 원본 자료에서 전체 값을 확인하세요.'
         : ''
     const header = label
       ? '## ' + escape(label) + '\n\n' + rows.length + '행 · ' + width + '열\n\n'
       : ''
+    const intro = rows
+      .slice(0, headerIndex)
+      .map((row) => escape(row.find(Boolean)) + '\n\n')
+      .join('')
     add(
       (label ? label + '\n' : '') + rows.map((row) => row.join('\t')).join('\n'),
-      header + preview.join('\n') + note,
+      header + intro + preview.join('\n') + note,
     )
   }
   function result() {

@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, mkdtempSync, writeFileSync, rmSync } from 'n
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { check, Problem } from './store.mjs'
+import { check, mirrorsImport, Problem } from './store.mjs'
 
 const cli = fileURLToPath(new URL('../node_modules/@openai/codex/bin/codex.js', import.meta.url))
 const skillPath = fileURLToPath(new URL('../skills/', import.meta.url))
@@ -68,10 +68,12 @@ export function connected() {
   })
 }
 const normalized = (s) => s.normalize('NFC').toLowerCase()
+const particles = new Set('해 줘 좀 로 은 는 이 가 을 를 의 에 와 과 하고 으로 에서'.split(' '))
 function searchTerms(q) {
-  const words = normalized(q)
-    .split(/[^\p{Letter}\p{Number}]+/u)
-    .filter(Boolean)
+  // Preserve decimals, percentages and clock times as units. A question
+  // about 1.5% should not match every spreadsheet containing a 1 or a 5.
+  const words = (normalized(q).match(/\d+(?:[.:]\d+)+%?|\d+%|[\p{Letter}\p{Number}]+/gu) || [])
+    .filter((term) => !particles.has(term))
     .map((term) =>
       term.length >= 3 ? term.replace(/(에서|으로|은|는|이|가|을|를|의|에|와|과)$/, '') : term,
     )
@@ -158,7 +160,14 @@ export function context(w, body) {
   if (skill.mode === 'draft') check(selected.length, '정리할 원본을 선택하세요.')
   // Queries should never fill remaining slots with unrelated recent pages.
   // The lint and onboarding skills deliberately inspect a broader set.
-  const pool = selected.length ? selected : rank(docs, q, skill.id === 'wiki-query').slice(0, 12)
+  let pool = selected
+  if (!selected.length) {
+    const matches = rank(docs, q, skill.id === 'wiki-query')
+    const byId = new Map(matches.map((d) => [d.id, d]))
+    // Collapse source/page pairs before the 12-document cutoff, never when
+    // the user has explicitly selected what to send.
+    pool = matches.filter((d) => !mirrorsImport(d, byId.get(d.refs?.[0]))).slice(0, 12)
+  }
   const list = target ? [target, ...pool] : pool
   check(list.length, '일치하는 자료가 없습니다. 검색어를 바꾸거나 참고 문서를 직접 선택하세요.')
   // An automatic import can summarize a long source in separate reviewed

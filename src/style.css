@@ -1240,15 +1240,15 @@ main {
   background: var(--quiet);
 }
 .send {
-  width: 33px;
   min-height: 33px;
-  height: 33px;
-  padding: 0;
+  padding: 6px 10px;
+  font-size: 13px;
+  gap: 5px;
   border-radius: 10px;
 }
 .send svg {
-  width: 19px;
-  height: 19px;
+  width: 15px;
+  height: 15px;
 }
 .send:disabled {
   opacity: 0.56;
@@ -1320,6 +1320,36 @@ main {
 }
 .agent .raw {
   font-size: 14px;
+}
+.source-back {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--paper);
+  box-shadow: 0 -12px 0 12px var(--paper);
+}
+.ask-examples button {
+  width: 100%;
+  justify-content: space-between;
+  font-size: 13px;
+  line-height: 1.55;
+  padding: 9px;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--body);
+}
+.ask-examples button:hover {
+  background: var(--hover);
+}
+.ask-examples svg {
+  width: 15px;
+  color: var(--accent);
+}
+.import-question {
+  margin-top: 15px;
+}
+.import-question button {
+  color: var(--accent);
 }
 .reply .prose {
   font-size: 14px;
@@ -1733,6 +1763,20 @@ dialog:has(.palette) {
 }
 .file-results li + li {
   border-top: 1px solid var(--line);
+}
+@media (max-height: 760px) {
+  .dialog.file-results {
+    padding: 15px 18px;
+  }
+  .file-results li {
+    padding-block: 9px;
+  }
+  .agent-body .skill-title {
+    margin-block: 12px 4px;
+  }
+  .agent-body:has(.ask-examples) .skill-name + .hint {
+    display: none;
+  }
 }
 .file-results li > svg:first-child {
   color: var(--accent);

@@ -107,6 +107,11 @@ function metadata(doc) {
     created: date(doc.created),
     updated: date(doc.updated),
     rev: id(doc.rev),
+    ...(doc.kind === 'wiki' &&
+    typeof doc.importStamp === 'string' &&
+    /^[a-f0-9]{64}$/.test(doc.importStamp)
+      ? { importStamp: doc.importStamp }
+      : {}),
   }
 }
 function contents(body) {
@@ -131,6 +136,23 @@ function validateList(docs) {
 }
 const filename = (d) => d.kind + '/' + d.id + '-' + d.rev + '.md'
 const bodyHash = (body) => createHash('sha256').update(body).digest('hex')
+// Only the untouched, locally formatted page is interchangeable with its source.
+// An edit on disk, a changed title/tag or a saved AI summary ends that equivalence.
+function importStamp(raw, page) {
+  return bodyHash(
+    JSON.stringify([raw.id, raw.title, raw.bodyHash, page.title, page.tags, page.bodyHash]),
+  )
+}
+export function mirrorsImport(page, raw) {
+  return (
+    raw?.kind === 'raw' &&
+    page.kind === 'wiki' &&
+    page.refs?.length === 1 &&
+    page.refs[0] === raw.id &&
+    !!page.importStamp &&
+    page.importStamp === importStamp(raw, page)
+  )
+}
 function readBody(dir, doc) {
   try {
     return contents(safeRead(join(dir, filename(doc)), maxBodyBytes))
@@ -224,7 +246,12 @@ export function createStore(root = defaultHome, { init = true } = {}) {
     // A repeated drop should open the existing page, including any user edits.
     for (const source of w.docs) {
       if (source.trashed || source.kind !== 'raw' || source.title !== raw.title) continue
-      const page = w.docs.find((d) => !d.trashed && d.kind === 'wiki' && d.refs.includes(source.id))
+      // A later answer can cite this file too. Prefer the page created with
+      // the source, falling back to the original title for older imports.
+      const linked = w.docs.filter((d) => !d.trashed && d.kind === 'wiki' && d.refs[0] === source.id)
+      const page =
+        linked.find((d) => d.importStamp) ||
+        linked.find((d) => d.refs.length === 1 && d.title === wiki.title)
       if (!page) continue
       const docs = [source, page].map((doc) => {
         const body = readBody(join(root, wid), doc)
@@ -270,6 +297,7 @@ export function createStore(root = defaultHome, { init = true } = {}) {
         body: item.body,
         starred: item.starred ?? old?.starred,
         trashed: item.trashed ?? old?.trashed,
+        importStamp: old?.importStamp,
       })
       if (old) {
         const previous = readBody(dir, old)
@@ -283,7 +311,10 @@ export function createStore(root = defaultHome, { init = true } = {}) {
       return { ...doc, bodyHash: bodyHash(doc.body) }
     })
     // Both files and their source link become visible with one manifest write.
-    if (linkImport) changes[1].refs = [changes[0].id]
+    if (linkImport) {
+      changes[1].refs = [changes[0].id]
+      changes[1].importStamp = importStamp(changes[0], changes[1])
+    }
     const replaced = new Set(changes.map((d) => d.id))
     // AI proposals keep their reviewed source versions only while being edited.
     // Check them in the same synchronous operation as the document commit.

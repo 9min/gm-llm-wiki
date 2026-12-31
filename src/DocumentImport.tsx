@@ -6,6 +6,7 @@ import {
   FileSpreadsheet,
   FileText,
   LoaderCircle,
+  MessageCircleQuestion,
   Sparkles,
   X,
 } from 'lucide-react'
@@ -35,6 +36,7 @@ export function ImportResults({
   close,
   open,
   summarize,
+  ask,
   automatic,
 }: {
   items: Imported[]
@@ -44,6 +46,7 @@ export function ImportResults({
   close: () => void
   open: (doc: Doc) => void
   summarize: () => void
+  ask?: (ids: string[]) => void
   automatic: boolean
 }) {
   const list = useRef<HTMLUListElement>(null)
@@ -61,6 +64,15 @@ export function ImportResults({
       ? '위키 문서 ' + created + '개를 만들었습니다'
       : '가져오기 결과'
   const first = items[0]?.docs?.at(-1)
+  // The two representations of an imported file share a single original.
+  // Skip failed imports and repeated drops; never silently truncate an explicit selection.
+  const originals = new Map<string, Doc>()
+  for (const item of items) {
+    const doc = item.docs?.[0]
+    if (doc?.kind === 'raw') originals.set(doc.id, doc)
+  }
+  const canAsk =
+    originals.size <= 12 && [...originals.values()].reduce((n, d) => n + d.body.length, 0) <= 60000
   return (
     <section className="dialog file-results">
       <div className="line">
@@ -106,6 +118,27 @@ export function ImportResults({
         })}
       </ul>
       <small>원본 자료에는 파일에서 읽은 텍스트가 저장됩니다. 원본 파일은 따로 보관하세요.</small>
+      {!busy && ask && originals.size > 0 && (
+        <div className="import-question">
+          {canAsk ? (
+            <>
+              <button className="outline" onClick={() => ask([...originals.keys()])}>
+                <MessageCircleQuestion />
+                원본 {originals.size}개로 질문
+              </button>
+              <small>
+                AI 도우미에 원본을 첨부합니다. 질문을 작성하고 전송할 자료를 확인한 뒤 ‘Codex 실행’을
+                누르세요.
+              </small>
+            </>
+          ) : (
+            <small>
+              AI 도우미에서 질문에 필요한 자료를 직접 선택하세요. 한 번에 최대 12개, 합계 60,000자까지
+              첨부할 수 있습니다.
+            </small>
+          )}
+        </div>
+      )}
       {!busy && total > 0 && (
         <div className="summary-offer">
           <button className="link" onClick={summarize}>
