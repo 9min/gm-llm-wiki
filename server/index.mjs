@@ -88,7 +88,7 @@ export function app({ store = createStore(), agent = runAgent, login = connected
           case '/api/rename':
             return send(store.rename(wid, body.name))
           case '/api/change':
-            return send(store.change(wid, body.docs))
+            return send(store.change(wid, body.docs, { autoUpdate: body.autoUpdate, skip: body.skip }))
           case '/api/import': {
             const controller = new AbortController()
             res.on('close', () => {

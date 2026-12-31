@@ -11,6 +11,7 @@ import {
 import { join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { createHash, randomUUID as uuid } from 'node:crypto'
+import { additions, baseBody, tracked, removeUpdates } from './updates.mjs'
 
 // Keep existing libraries in place across the rename.
 export function resolveHome(home, env) {
@@ -96,6 +97,25 @@ function metadata(doc) {
       doc.refs.length <= 100,
     '태그나 연결 수를 확인하세요.',
   )
+  const updates = doc.kind === 'wiki' && doc.updates
+  if (updates)
+    check(
+      Array.isArray(updates) &&
+        updates.length <= 100 &&
+        updates.every(
+          (u) =>
+            u &&
+            doc.refs.includes(u.source) &&
+            (!u.peer || key.test(u.peer)) &&
+            Number.isInteger(u.size) &&
+            u.size > 0 &&
+            u.size < 5000 &&
+            typeof u.reason === 'string' &&
+            u.reason.length <= 200 &&
+            /^[0-9a-f]{64}$/.test(u.hash),
+        ),
+      '자동 반영 기록을 확인하세요.',
+    )
   return {
     id: id(doc.id),
     kind: doc.kind,
@@ -107,6 +127,17 @@ function metadata(doc) {
     created: date(doc.created),
     updated: date(doc.updated),
     rev: id(doc.rev),
+    ...(updates?.length
+      ? {
+          updates: updates.map(({ source, peer, reason, size, hash }) => ({
+            source,
+            ...(peer && doc.refs.includes(peer) ? { peer } : {}),
+            reason,
+            size,
+            hash,
+          })),
+        }
+      : {}),
     ...(doc.kind === 'wiki' &&
     typeof doc.importStamp === 'string' &&
     /^[a-f0-9]{64}$/.test(doc.importStamp)
@@ -125,7 +156,16 @@ function contents(body) {
   return body
 }
 function validate(doc) {
-  return { ...metadata(doc), body: contents(doc.body) }
+  const value = { ...metadata(doc), body: contents(doc.body) }
+  return checkUpdates(value)
+}
+function checkUpdates(doc, previous = doc.updates) {
+  if (previous?.length) {
+    const records = tracked(doc, previous)
+    if (records.length) doc.updates = records
+    else delete doc.updates
+  }
+  return doc
 }
 function validateList(docs) {
   const ids = new Set(docs.map((d) => d.id))
@@ -144,6 +184,10 @@ function importStamp(raw, page) {
   )
 }
 export function mirrorsImport(page, raw) {
+  if (page.updates?.length) {
+    const extra = new Set(page.updates.flatMap((u) => [u.source, u.peer]))
+    page = { ...page, refs: page.refs.filter((r) => !extra.has(r)), bodyHash: bodyHash(baseBody(page)) }
+  }
   return (
     raw?.kind === 'raw' &&
     page.kind === 'wiki' &&
@@ -214,7 +258,9 @@ export function createStore(root = defaultHome, { init = true } = {}) {
       ...w,
       docs: w.docs.map((doc) => {
         const body = readBody(join(root, w.id), doc)
-        return includeHashes ? { ...doc, body, bodyHash: bodyHash(body) } : { ...doc, body }
+        return checkUpdates(
+          includeHashes ? { ...doc, body, bodyHash: bodyHash(body) } : { ...doc, body },
+        )
       }),
     }
   }
@@ -238,24 +284,70 @@ export function createStore(root = defaultHome, { init = true } = {}) {
   }
   // A committed manifest only points at fully written bodies. Stale revisions
   // from another tab can never silently replace a newer document.
-  function change(wid, items) {
-    return commit(info(wid), items)
+  function change(wid, items, options = {}) {
+    const w = info(wid)
+    // Preserve the caller's order when a batch contains repeated text files.
+    if (
+      Array.isArray(items) &&
+      items.length &&
+      items.length <= 30 &&
+      items.every(
+        (i) =>
+          i?.kind === 'raw' &&
+          i.id === undefined &&
+          i.rev === undefined &&
+          !i.trashed &&
+          !i.refs?.length &&
+          !i.evidence,
+      )
+    ) {
+      const unique = [],
+        order = []
+      for (const item of items) {
+        const title = text(item.title, 200)
+        const old = w.docs.find(
+          (d) =>
+            d.kind === 'raw' &&
+            !d.trashed &&
+            d.title === title &&
+            readBody(join(root, w.id), d) === item.body,
+        )
+        if (old) {
+          order.push({ ...old, body: item.body, bodyHash: bodyHash(item.body) })
+          continue
+        }
+        const index = unique.findIndex((i) => i.title === title && i.body === item.body)
+        order.push(index >= 0 ? index : unique.push({ ...item, title }) - 1)
+      }
+      const result = unique.length ? commit(w, unique, options) : []
+      return [
+        ...order.map((i) => (typeof i === 'number' ? result[i] : i)),
+        ...result.slice(unique.length),
+      ]
+    }
+    return commit(w, items, options)
   }
-  function importDocument(wid, raw, wiki) {
+  function importDocument(wid, raw, wiki, options = {}) {
     const w = info(wid)
     // A repeated drop should open the existing page, including any user edits.
     for (const source of w.docs) {
       if (source.trashed || source.kind !== 'raw' || source.title !== raw.title) continue
       // A later answer can cite this file too. Prefer the page created with
       // the source, falling back to the original title for older imports.
-      const linked = w.docs.filter((d) => !d.trashed && d.kind === 'wiki' && d.refs[0] === source.id)
+      const linked = w.docs.filter(
+        (d) =>
+          !d.trashed &&
+          d.kind === 'wiki' &&
+          d.refs[0] === source.id &&
+          !d.updates?.some((u) => u.source === source.id),
+      )
       const page =
         linked.find((d) => d.importStamp) ||
         linked.find((d) => d.refs.length === 1 && d.title === wiki.title)
       if (!page) continue
       const docs = [source, page].map((doc) => {
         const body = readBody(join(root, wid), doc)
-        return { ...doc, body, bodyHash: bodyHash(body) }
+        return checkUpdates({ ...doc, body, bodyHash: bodyHash(body) })
       })
       if (docs[0].body === raw.body) return { docs, duplicate: true }
     }
@@ -265,11 +357,11 @@ export function createStore(root = defaultHome, { init = true } = {}) {
         { ...raw, kind: 'raw' },
         { ...wiki, kind: 'wiki' },
       ],
-      true,
+      { ...options, linkImport: true },
     )
-    return { docs, duplicate: false }
+    return { docs: docs.slice(0, 2), related: docs.slice(2), duplicate: false }
   }
-  function commit(w, items, linkImport = false) {
+  function commit(w, items, { linkImport = false, autoUpdate, skip = [] } = {}) {
     const dir = join(root, w.id),
       before = new Map(w.docs.map((d) => [d.id, d]))
     check(
@@ -307,15 +399,62 @@ export function createStore(root = defaultHome, { init = true } = {}) {
           409,
         )
         check(old.kind !== 'raw' || doc.body === previous, '보관한 원본의 내용은 변경할 수 없습니다.')
+        if (item.removeUpdate) {
+          const updates = tracked({ ...old, body: previous })
+          check(
+            updates.some((u) => u.source === item.removeUpdate),
+            '직접 편집한 반영 내용은 편집기에서 수정하세요.',
+            409,
+          )
+          const result = validate(
+            removeUpdates({ ...old, body: previous, updates }, new Set([item.removeUpdate])),
+          )
+          return { ...result, updated: doc.updated, rev: doc.rev, bodyHash: bodyHash(result.body) }
+        }
       }
-      return { ...doc, bodyHash: bodyHash(doc.body) }
+      return checkUpdates({ ...doc, bodyHash: bodyHash(doc.body) }, old?.updates)
     })
     // Both files and their source link become visible with one manifest write.
     if (linkImport) {
       changes[1].refs = [changes[0].id]
       changes[1].importStamp = importStamp(changes[0], changes[1])
     }
+    // Match against existing authored content only. Commit new originals,
+    // the formatted page and all related revisions under the same manifest.
+    const incoming = changes.flatMap((source, i) => {
+      if (
+        autoUpdate === false ||
+        items[i].id ||
+        source.trashed ||
+        !source.body.trim() ||
+        source.refs.length ||
+        items[i].evidence?.length
+      )
+        return []
+      if (source.kind === 'wiki' && !autoUpdate) return []
+      return [{ source, peer: linkImport ? changes[1] : undefined }]
+    })
+    check(Array.isArray(skip) && skip.length <= 30, '가져오기 대상을 확인하세요.')
     const replaced = new Set(changes.map((d) => d.id))
+    const removed = new Set(changes.filter((d) => d.trashed).map((d) => d.id))
+    const pages = []
+    const revisions = []
+    if (incoming.length || removed.size)
+      for (const d of w.docs) {
+        if (d.kind !== 'wiki' || replaced.has(d.id)) continue
+        const detach = d.updates?.some((u) => removed.has(u.source))
+        if (!detach && (!incoming.length || d.trashed || skip.includes(d.id))) continue
+        const page = checkUpdates({ ...d, body: readBody(dir, d) })
+        if (detach && page.updates?.some((u) => removed.has(u.source)))
+          revisions.push(removeUpdates(page, removed))
+        else if (incoming.length && !page.trashed && !skip.includes(page.id)) pages.push(page)
+      }
+    if (pages.length) revisions.push(...additions(incoming, pages, w.docs))
+    for (const page of revisions) {
+      const next = validate({ ...page, rev: uuid(), updated: now() })
+      changes.push({ ...next, bodyHash: bodyHash(next.body) })
+      replaced.add(next.id)
+    }
     // AI proposals keep their reviewed source versions only while being edited.
     // Check them in the same synchronous operation as the document commit.
     for (const item of items) {

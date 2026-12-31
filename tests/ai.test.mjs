@@ -103,7 +103,7 @@ async function isolated(t) {
   mkdirSync(bin, { recursive: true })
   const server = join(root, 'server')
   mkdirSync(server)
-  for (const file of ['agent.mjs', 'store.mjs']) {
+  for (const file of ['agent.mjs', 'store.mjs', 'updates.mjs']) {
     copyFileSync(new URL('../server/' + file, import.meta.url), join(server, file))
   }
   const agent = await import(pathToFileURL(join(server, 'agent.mjs')).href)

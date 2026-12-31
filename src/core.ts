@@ -7,6 +7,7 @@ export type Doc = {
   bodyHash: string
   tags: string[]
   refs: string[]
+  updates?: { source: string; peer?: string; reason: string; size: number }[]
   updated: string
   created: string
   starred: boolean

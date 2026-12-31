@@ -76,11 +76,13 @@ test('office launch example preserves decision evidence and selects one copy of 
     { kind: 'wiki', title: '모래픽 종합 답변', body: '인용 [1]', refs: originals },
     { kind: 'wiki', title: '모래픽 예산 답변', body: '인용 [1]', refs: [sheet.id] },
   ])
+  const beforeRepeat = store.read(id).docs
   for (const [raw, page] of pairs) {
     const repeat = await load(raw.title, bytes(raw.title))
     assert.equal(repeat.duplicate, true)
-    assert.deepEqual(repeat.docs, [raw, page.id === edit.id ? edit : page])
+    assert.deepEqual(repeat.docs, [raw, beforeRepeat.find((d) => d.id === page.id)])
   }
+  assert.deepEqual(store.read(id).docs, beforeRepeat)
   assert.equal(store.read(id).docs.length, 8)
 })
 

@@ -1496,6 +1496,54 @@ main {
   margin-top: 38px;
   padding: 19px 0;
 }
+.auto-updates,
+.linked-pages {
+  padding: 14px 17px;
+  margin: 16px 0 24px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.auto-updates strong,
+.update-count.tag {
+  color: var(--accent);
+}
+.auto-updates strong {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.auto-entry {
+  margin-top: 10px;
+  margin-bottom: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.linked-pages summary,
+.auto-entry summary {
+  color: var(--ink);
+  font-weight: 640;
+  cursor: pointer;
+  line-height: 1.65;
+}
+.auto-entry .prose blockquote {
+  margin: 10px 0;
+  padding: 1px 14px;
+  background: var(--paper);
+  font-size: 14px;
+}
+.auto-entry .quiet {
+  margin-left: auto;
+  color: var(--quiet);
+  font-size: 13px;
+}
+.linked-pages .link {
+  display: flex;
+  padding-block: 6px;
+  white-space: normal;
+}
 .refs .quiet {
   width: 100%;
   justify-content: flex-start;

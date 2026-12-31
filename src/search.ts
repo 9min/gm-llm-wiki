@@ -16,7 +16,9 @@ function fields(d: Doc) {
 
 function clean(s: string) {
   return s
+    .replace(/## 새 자료 · [^\n]*\n\n/g, '')
     .replace(/\[\[?\d+\]?\]\(#source-[^)]+\)/g, '')
+    .replace(/\]\(#source-[\da-f-]+\)/gi, ']')
     .replace(/[#*_>\x60\n]/g, ' ')
     .replace(/- \[[ x]\]/gi, '·')
     .replace(/\s+/g, ' ')

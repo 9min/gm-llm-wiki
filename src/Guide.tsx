@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { focusOnOpen, lessons, tutorialLabel } from './learning'
 import { SearchText } from './SearchText'
+import approvalNote from '../examples/04_모래픽_최종승인.txt?raw'
 import type { Page } from './core'
 import './guide.css'
 
@@ -80,6 +81,21 @@ const topics: Topic[] = [
     tip: '직접 실행하면 Codex 사용량이 적용됩니다. 모래픽 예제 위키에는 가상의 원본 3개와 위키 문서 3개, 실제 Codex 답변 3개가 담겨 있습니다. 별도 공간에서 로그인 없이 살펴볼 수 있습니다.',
     action: 'morae',
     keywords: '모래픽 출시 계획 예산 변경 회의록 준비 현황 PDF Word Excel 예제 다운로드',
+  },
+  {
+    id: 'updates',
+    label: '새 자료 자동 반영',
+    icon: Layers,
+    title: '새 결정이 들어오면 기존 문서도 바뀌나요?',
+    steps: [
+      '모래픽 예제 위키에서 연습해 보세요. 위 파일을 내려받고 아래 버튼으로 예제 위키를 연 뒤, 홈에 최종 승인 파일을 놓으세요.',
+      '원본 위쪽의 ‘기존 문서 2개에 자동 반영’에서 시범 오픈 변경 이력 문서를 열어 보세요. MP-72와 MP-73이 일치해 승인 기록이 기존 본문 위에 추가됐습니다.',
+      '‘원본 보기’로 근거를 확인하세요. 잘못 연결되었다면 ‘반영 취소’로 그 문서의 발췌와 자동 연결만 제거할 수 있습니다.',
+      '‘본문에 통합 검토’로 기존 문서와 새 자료를 함께 정리할 수 있습니다. Codex를 실행하려면 보낼 자료를 확인한 뒤 직접 실행하고 수정안을 검토해 저장하세요.',
+    ],
+    tip: '기본 자동 반영은 이 PC에서만 처리합니다. 관련성이 높은 기존 문서를 자료당 최대 5개까지 연결합니다. 워크스페이스별로 ‘설정 및 백업 → 문서 자동 정리’에서 끌 수 있습니다.',
+    action: 'morae',
+    keywords: '자동 연결 최신화 변경 사항 업데이트 동기화 보완 통합 취소 되돌리기 모래픽',
   },
   {
     id: 'edit',
@@ -364,6 +380,17 @@ export function Guide(props: Props) {
             </div>
             {practiceHint && <p className="practice-hint">{practiceTips[step][1]}</p>}
             <h3>{highlight(topic.title)}</h3>
+            {topic.id === 'updates' && (
+              <div className="example-files">
+                <a
+                  download="04_모래픽_최종승인.txt"
+                  href={'data:text/plain;charset=utf-8,' + encodeURIComponent(approvalNote)}
+                >
+                  <HardDriveDownload />
+                  모래픽 최종 승인 · TXT
+                </a>
+              </div>
+            )}
             {topic.id === 'morae' && (
               <Suspense fallback={<p>예제 파일을 준비하고 있습니다.</p>}>
                 <MoraeFiles />

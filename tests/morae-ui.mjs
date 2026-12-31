@@ -146,6 +146,110 @@ try {
   console.log(
     '✓ example workspace is separate, reopens without duplication and all saved answers lead to their sources',
   )
+
+  await click('사용법 가이드')
+  await click('새 자료 자동 반영')
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('.example-files a').click(),
+  ])
+  const memo = {
+    name: download.suggestedFilename(),
+    mimeType: 'text/plain',
+    buffer: readFileSync(await download.path()),
+  }
+  assert.equal(
+    memo.buffer.toString(),
+    readFileSync(new URL('../examples/04_모래픽_최종승인.txt', import.meta.url), 'utf8'),
+  )
+  await click('가이드 닫기')
+  const filePicker = page.locator('input[type=file][multiple]')
+  await filePicker.setInputFiles(memo)
+  const linked = page.locator('.reader .linked-pages')
+  await linked.waitFor()
+  assert.equal(await linked.locator('button').count(), 2)
+  const history = answers.find((d) => d.title.startsWith('모래픽 시범'))
+  await linked.getByText(history.title, { exact: true }).click()
+  const entry = page.locator('.auto-entry')
+  await entry.waitFor()
+  assert.match(await entry.innerText(), /신지우/)
+  assert.equal(await page.locator('.reader .citation').count(), 22)
+  await click('질문', page.locator('.reader'))
+  assert.equal(await panel.locator('.chosen').count(), 2)
+  await click('본문에 통합 검토', entry)
+  assert.equal(await panel.locator('select').inputValue(), history.id)
+  await click('참고 자료 확인', panel)
+  await panel.locator('.sources button').first().waitFor()
+  assert.equal(await panel.locator('.sources button').count(), 2)
+  assert.equal(calls.length, 1)
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.locator('main').getByText(history.title, { exact: true }).first().click()
+  await entry.waitFor()
+  await page.setViewportSize({ width: 320, height: 730 })
+  assert(await entry.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  page.once('dialog', (d) => d.accept())
+  await click('반영 취소', entry)
+  await entry.waitFor({ state: 'hidden' })
+  const undone = store.read(sample.id).docs.find((d) => d.id === history.id)
+  assert.equal(undone.body, history.body)
+  assert.deepEqual(undone.refs, history.refs)
+  assert.equal(store.read(sample.id).docs.filter((d) => d.updates).length, 1)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await click('설정 및 백업')
+  const pref = page.getByRole('checkbox', { name: '새 자료를 관련 문서에 자동 반영' })
+  await pref.uncheck()
+  await page.reload({ waitUntil: 'networkidle' })
+  await click('설정 및 백업')
+  assert.equal(await pref.isChecked(), false)
+  await filePicker.setInputFiles({ ...memo, name: '모래픽_승인추가.txt' })
+  await page.locator('.reader pre.raw').waitFor()
+  assert.equal(await linked.count(), 0)
+  assert.equal(store.read(sample.id).docs.filter((d) => d.updates).length, 1)
+  await click('워크스페이스 선택')
+  await page.locator('.spaces').getByText('개인 위키', { exact: true }).click()
+  await page.getByRole('heading', { name: '개인 위키' }).waitFor()
+  await click('설정 및 백업')
+  assert.equal(await pref.isChecked(), true)
+  assert.deepEqual(store.backup(original).workspaces, personal)
+  assert.equal(calls.length, 1)
+  assert.deepEqual(errors, [])
+  console.log(
+    '✓ new evidence updates older answers, supports reviewed consolidation, reversible links and workspace preferences',
+  )
+  const office = store.create('업무 인수인계')
+  const [existing] = store.change(office.id, [
+    {
+      kind: 'wiki',
+      title: '모래픽 시범 출시 점검',
+      body: 'MP-72 담당자 확인 필요. 내 메모는 그대로 둔다.',
+    },
+  ])
+  await page.reload({ waitUntil: 'networkidle' })
+  await click('워크스페이스 선택')
+  await page.locator('.spaces').getByText(office.name, { exact: true }).click()
+  await page.getByRole('heading', { name: office.name }).waitFor()
+  await filePicker.setInputFiles(files)
+  await page.locator('.file-results .linked-pages').getByText(existing.title, { exact: true }).click()
+  await page.locator('.auto-entry').first().waitFor()
+  assert.equal(await page.locator('.auto-entry').count(), 3)
+  const snapshot = store.read(office.id).docs
+  assert.equal(snapshot.length, 7)
+  const [updated] = snapshot.filter((d) => d.updates)
+  assert.equal(updated.id, existing.id)
+  assert(updated.body.endsWith(existing.body))
+  assert.equal(updated.refs.length, 6)
+  assert.equal(snapshot.filter((d) => d.updates).length, 1)
+  await click('지식 그래프')
+  await page.locator('.point').first().waitFor()
+  assert.equal(await page.locator('.edge').count(), 9)
+  await filePicker.setInputFiles(files)
+  await page.getByRole('button', { name: '원본 3개로 질문' }).waitFor()
+  assert.deepEqual(store.read(office.id).docs, snapshot)
+  assert.equal(calls.length, 1)
+  assert.deepEqual(errors, [])
+  console.log(
+    '✓ one batch of PDF, Word and Excel updates an existing page and graph exactly once per file',
+  )
 } catch (error) {
   if (page) console.error((await page.locator('body').innerText()).slice(-800))
   throw error

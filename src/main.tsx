@@ -93,6 +93,7 @@ const nav: [Page, LucideIcon][] = [
 const prefix = 'gm-llm-wiki.'
 const narrow = () => matchMedia('(max-width: 1050px)').matches
 const autoKey = (id: string) => prefix + 'autoSummary.' + id
+const updateKey = (id: string) => prefix + 'autoUpdate.' + id
 const modalTitles = {
   create: '새 워크스페이스',
   rename: '워크스페이스 이름 변경',
@@ -147,6 +148,7 @@ function App() {
     dialog = useRef<HTMLDialogElement>(null)
   const [saving, setSaving] = useState(false)
   const [automatic, setAutomatic] = useState(false)
+  const [autoUpdate, setAutoUpdate] = useState(true)
   const [imports, setImports] = useState<Imported[]>([])
   const importing = useRef<AbortController | null>(null)
   const overlay = mobile && wiki ? (drawer ? 'side' : ai ? 'agent' : null) : null
@@ -255,6 +257,7 @@ function App() {
     setInitial(data)
     setWiki(next)
     setAutomatic(preferences.read(autoKey(next.id)) === 'on')
+    setAutoUpdate(preferences.read(updateKey(next.id)) !== 'off')
     setFailure('')
     setTag('')
     const saved = next.id !== wiki?.id ? recoverDraft(next.id) : undefined
@@ -307,6 +310,8 @@ function App() {
     const sync = (e: StorageEvent) => {
       if (wiki && (e.key === null || e.key === autoKey(wiki.id)))
         setAutomatic(preferences.read(autoKey(wiki.id)) === 'on')
+      if (wiki && (e.key === null || e.key === updateKey(wiki.id)))
+        setAutoUpdate(preferences.read(updateKey(wiki.id)) !== 'off')
     }
     window.addEventListener('storage', sync)
     return () => window.removeEventListener('storage', sync)
@@ -467,13 +472,18 @@ function App() {
       if (allowed(true)) action(() => load(sample.id, 'graph'))
     } else openModal('example')
   }
-  async function save(items: Draft[]) {
-    const changed = await api<Doc[]>('change', { ...workspace, docs: items }).catch(async (error) => {
+  async function save(items: Draft[], applyUpdates = autoUpdate) {
+    const changed = await api<Doc[]>('change', {
+      ...workspace,
+      docs: items,
+      autoUpdate: applyUpdates,
+    }).catch(async (error) => {
       if (error instanceof RequestError && error.status === 409)
         setWiki(await api<Wiki>('read', workspace))
       throw error
     })
-    setWiki({ ...w, docs: [...changed, ...w.docs.filter((d) => !changed.some((i) => i.id === d.id))] })
+    const saved = new Map(changed.map((d) => [d.id, d]))
+    setWiki({ ...w, docs: [...saved.values(), ...w.docs.filter((d) => !saved.has(d.id))] })
     return changed
   }
   function toggle(d: Doc) {
@@ -495,18 +505,29 @@ function App() {
     dirty.current = fromAgent
     reviewing.current = fromAgent ? agentKey : -1
   }
-  function run(skill: string, ids: string[] = [], question?: string) {
+  function run(skill: string, ids: string[] = [], question?: string, target?: string) {
     if (!allowPrompt()) return false
     requestState.current = 'idle'
     reviewing.current = -1
-    setJob({ skill, ids, question })
+    setJob({ skill, ids, question, target })
     setAgentKey((v) => v + 1)
     setPanel(true)
     return true
   }
+  function askAbout(page: Doc) {
+    if (page.kind === 'raw') return run('wiki-ingest', [page.id])
+    const latest = page.updates?.[0]
+    const source = latest && active.find((d) => d.id === latest.source)
+    const ids = [page.id]
+    if (source && page.body.length + source.body.length <= 60000) ids.push(source.id)
+    return run('wiki-query', ids)
+  }
   function ingest(docs: Draft[] | Promise<Draft[]>) {
     action(async () => {
-      const originals = await save(await docs)
+      const inputs = await docs
+      const changed = await save(inputs)
+      const originals = [...new Map(changed.slice(0, inputs.length).map((d) => [d.id, d])).values()]
+      const related = changed.length - inputs.length
       setPaste('')
       setPTitle('')
       setModal(null)
@@ -522,7 +543,11 @@ function App() {
           'wiki-ingest',
           originals.map((d) => d.id),
         )
-      notify('원본 ' + originals.length + '개를 보관했습니다.')
+      notify(
+        related
+          ? '기존 문서 ' + related + '개에 자동 반영했습니다.'
+          : '원본 ' + originals.length + '개를 보관했습니다.',
+      )
     })
   }
   function takeFiles(files: File[]) {
@@ -544,6 +569,7 @@ function App() {
           {
             workspace: sid,
             signal: controller.signal,
+            autoUpdate,
             // An empty file list is an explicit one-time request from the results.
             canSend: () => !files.length || (automatic && preferences.read(autoKey(sid)) === 'on'),
             report(items, added) {
@@ -708,6 +734,26 @@ function App() {
         <section>
           <h2>문서 자동 정리</h2>
           <p>PDF·Excel·Word 파일을 놓으면 이 PC에서 위키를 만들고 추출한 원본을 연결합니다.</p>
+          <div className="auto-summary">
+            <label className="row">
+              <input
+                type="checkbox"
+                checked={autoUpdate}
+                onChange={(e) => {
+                  const enabled = e.target.checked
+                  if (preferences.write(updateKey(sid), enabled ? undefined : 'off'))
+                    setAutoUpdate(enabled)
+                  else notify('브라우저 설정을 저장하지 못했습니다.')
+                }}
+              />
+              새 자료를 관련 문서에 자동 반영
+            </label>
+            <small>
+              이 브라우저의 현재 위키에서 제목, 태그, 본문과 작업 번호를 비교합니다. 관련 문서 최대
+              5개에 발췌와 출처를 추가하며, 해당 문서에서 되돌릴 수 있습니다. 이 과정에는 Codex를
+              사용하지 않습니다.
+            </small>
+          </div>
           {summarySetting}
         </section>
         <section>
@@ -788,8 +834,12 @@ function App() {
         onSave={(d) =>
           action(async () => {
             let saved: Doc
+            let related = 0
             try {
-              saved = (await save([d]))[0]
+              // Saving an edit conflict as a separate copy must leave the other tab's revision alone.
+              const result = await save([d], autoUpdate && !draft.id && reviewing.current !== agentKey)
+              saved = result[0]
+              related = result.length - 1
             } catch (e) {
               if (!(e instanceof RequestError && e.status === 409)) throw e
               return
@@ -801,7 +851,11 @@ function App() {
               setJob({ skill: 'wiki-query', ids: [] })
               setAgentKey((v) => v + 1)
             }
-            notify('문서를 저장했습니다.')
+            notify(
+              related
+                ? '저장하고 기존 문서 ' + related + '개에 자동 반영했습니다.'
+                : '문서를 저장했습니다.',
+            )
           })
         }
       />
@@ -815,7 +869,25 @@ function App() {
         back={() => show(last.current)}
         open={open}
         edit={() => editor(doc)}
-        run={() => run(doc.kind === 'raw' ? 'wiki-ingest' : 'wiki-query', [doc.id])}
+        run={() => askAbout(doc)}
+        merge={
+          skills.some((s) => s.id === 'wiki-ingest')
+            ? (source) =>
+                run(
+                  'wiki-ingest',
+                  [source],
+                  '새 자료를 기존 본문에 통합해 줘. 날짜와 근거를 대조해 변경된 내용과 아직 유효한 내용을 구분하고 기존 출처와 직접 적은 메모는 유지해 줘. 통합한 자료의 자동 발췌는 중복해서 적지 마.',
+                  doc.id,
+                )
+            : undefined
+        }
+        undo={(source) =>
+          action(async () => {
+            const item = { ...doc, removeUpdate: source }
+            await save([item])
+            notify('자동 반영을 되돌렸습니다. 원본은 남아 있습니다.')
+          })
+        }
         save={(d) =>
           action(async () => {
             await save([d])

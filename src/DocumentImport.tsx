@@ -67,9 +67,11 @@ export function ImportResults({
   // The two representations of an imported file share a single original.
   // Skip failed imports and repeated drops; never silently truncate an explicit selection.
   const originals = new Map<string, Doc>()
+  const related = new Map<string, Doc>()
   for (const item of items) {
     const doc = item.docs?.[0]
     if (doc?.kind === 'raw') originals.set(doc.id, doc)
+    for (const page of item.related || []) related.set(page.id, page)
   }
   const canAsk =
     originals.size <= 12 && [...originals.values()].reduce((n, d) => n + d.body.length, 0) <= 60000
@@ -118,6 +120,17 @@ export function ImportResults({
         })}
       </ul>
       <small>원본 자료에는 파일에서 읽은 텍스트가 저장됩니다. 원본 파일은 따로 보관하세요.</small>
+      {!busy && related.size > 0 && (
+        <details className="linked-pages" open={related.size <= 3}>
+          <summary>기존 문서 {related.size}개에 자동 반영</summary>
+          {[...related.values()].map((d) => (
+            <button key={d.id} className="link" onClick={() => open(d)}>
+              {d.title}
+              <ArrowUpRight />
+            </button>
+          ))}
+        </details>
+      )}
       {!busy && ask && originals.size > 0 && (
         <div className="import-question">
           {canAsk ? (

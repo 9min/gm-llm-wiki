@@ -8,6 +8,7 @@ export type Imported = {
   status: string
   active?: 'read' | 'summarize'
   docs?: Doc[]
+  related?: Doc[]
   duplicate?: boolean
   warnings?: string[]
   error?: string
@@ -17,6 +18,7 @@ type Session = {
   workspace: string
   signal: AbortSignal
   canSend: () => boolean
+  autoUpdate: boolean
   report: (items: Imported[], added?: Doc[]) => void
 }
 
@@ -120,23 +122,32 @@ export async function importBatch(session: Session, files: File[], previous: Imp
     : [...previous]
   function update(i: number, changes: Partial<Imported>) {
     items[i] = { ...items[i], active: undefined, ...changes }
-    report([...items], changes.docs)
+    report([...items], changes.docs && [...changes.docs, ...(changes.related || [])])
   }
   // Save all local results before starting any remote calls.
   for (const [i, file] of files.entries()) {
     if (signal.aborted) break
     update(i, { status: '내용 읽는 중', active: 'read' })
     try {
+      // Files in this drop are peers. Only update pages that already existed
+      // before it started, so one selection cannot depend on picker order.
+      const skip = items.flatMap((item) => (!item.duplicate && item.docs?.[1] ? [item.docs[1].id] : []))
+      const options = { workspace, autoUpdate: session.autoUpdate, skip }
       if (!office.test(file.name)) {
-        const docs = await api<Doc[]>('change', { workspace, docs: await readFiles([file]) }, signal)
-        update(i, { docs, status: '텍스트 원본 저장' })
+        const [raw, ...related] = await api<Doc[]>(
+          'change',
+          { ...options, docs: await readFiles([file]) },
+          signal,
+        )
+        update(i, { docs: [raw], related, status: '텍스트 원본 저장' })
         continue
       }
-      const result = await api<{ docs: Doc[]; warnings: string[]; duplicate: boolean }>(
-        'import',
-        { workspace, name: items[i].name, data: await encode(file) },
-        signal,
-      )
+      const result = await api<{
+        docs: Doc[]
+        related?: Doc[]
+        warnings: string[]
+        duplicate: boolean
+      }>('import', { ...options, name: items[i].name, data: await encode(file) }, signal)
       if (!result.duplicate && parts(result.docs[0].body).length > 5)
         result.warnings.push(
           '긴 문서여서 이 PC에서만 정리했습니다. Codex 요약은 최대 5개 구간까지 가능합니다.',

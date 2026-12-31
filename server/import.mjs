@@ -40,7 +40,7 @@ async function extract(extension, bytes, signal) {
   }
 }
 
-export async function importFile(store, { workspace, name, data }, signal) {
+export async function importFile(store, { workspace, name, data, autoUpdate, skip }, signal) {
   const title = text(name, 200).normalize()
   const ext = /\.(pdf|xlsx|xlsm|xls|docx|doc)$/i.exec(title)?.[1].toLowerCase()
   check(ext, 'PDF, Excel 또는 Word 파일을 선택하세요.')
@@ -54,6 +54,7 @@ export async function importFile(store, { workspace, name, data }, signal) {
       workspace,
       { title, body: raw, tags: [format] },
       { title: title.slice(0, -ext.length - 1).trim() || title, body: markdown, tags: [format] },
+      { autoUpdate, skip },
     ),
     warnings,
   }

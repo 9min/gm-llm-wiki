@@ -390,7 +390,11 @@ export function Library({
                         <SearchText text={excerpt || '빈 문서'} terms={search.terms} />
                       </small>
                     </span>
-                    {d.tags[0] && <span className="tag">{d.tags[0]}</span>}
+                    {d.updates?.length ? (
+                      <span className="tag update-count">자동 반영 {d.updates.length}</span>
+                    ) : (
+                      d.tags[0] && <span className="tag">{d.tags[0]}</span>
+                    )}
                     <small className="docdate">{shortDate(d.updated)}</small>
                   </button>
                   {!trash && !pick && (

@@ -106,6 +106,7 @@ try {
   await click('Codex 실행')
   await heading('시험 배포 일정')
   await click('원문과 변경점 비교')
+  await page.locator('.diff .del').first().waitFor()
   assert((await page.locator('.diff .del').allTextContents()).join(' ').includes('환경 확인'))
   assert((await page.locator('.diff .add').allTextContents()).join(' ').includes('시험 배포'))
   await click('본문 보기')

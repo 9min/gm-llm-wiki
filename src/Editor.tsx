@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { citeMarkdown } from './citations'
 import { rememberDraft } from './draft'
-import { diffLines } from 'diff'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import {
@@ -28,28 +27,12 @@ import {
 } from 'lucide-react'
 import { date, download, type Doc, type Draft } from './core'
 
-export function Changes({ before, after }: { before: string; after: string }) {
-  const changes = useMemo(
-    () => diffLines(before, after, { timeout: 150, maxEditLength: 1800 }),
-    [before, after],
-  )
-  return changes ? (
-    <div className="diff">
-      {changes.map((part, i) => (
-        <div key={i} className={part.added ? 'add' : part.removed ? 'del' : ''}>
-          {part.added ? '+ ' : part.removed ? '− ' : ''}
-          {part.value}
-        </div>
-      ))}
-    </div>
-  ) : (
-    <div className="diff">
-      <p>변경량이 많아 원문과 수정안을 순서대로 표시합니다.</p>
-      <h3>원문</h3>
-      <div>{before}</div>
-      <h3>수정안</h3>
-      <div>{after}</div>
-    </div>
+const Compare = lazy(() => import('./Changes'))
+export function Changes(props: { before: string; after: string }) {
+  return (
+    <Suspense fallback={<p>변경점을 확인하는 중입니다.</p>}>
+      <Compare {...props} />
+    </Suspense>
   )
 }
 
@@ -117,6 +100,8 @@ export function Reader({
   edit,
   save,
   run,
+  undo,
+  merge,
 }: {
   doc: Doc
   docs: Doc[]
@@ -125,12 +110,62 @@ export function Reader({
   edit: () => void
   save: (d: Doc) => void
   run: () => void
+  undo: (id: string) => void
+  merge?: (id: string) => void
 }) {
   const [limit, setLimit] = useState(80000)
   const links = doc.refs
     .map((id) => docs.find((d) => d.id === id && !d.trashed))
     .filter((d): d is Doc => !!d)
   const backLinks = docs.filter((d) => !d.trashed && d.refs.includes(doc.id))
+  const affected = backLinks.filter((d) =>
+    d.updates?.some((u) => u.source === doc.id || u.peer === doc.id),
+  )
+  let offset = 0
+  const sections = doc.updates?.map((entry, i) => {
+    const block = doc.body.slice(offset, offset + entry.size)
+    offset += entry.size
+    const source = links.find((d) => d.id === entry.source)
+    if (!source) return null
+    return (
+      <details key={entry.source} className="auto-entry" open={i === 0}>
+        <summary>{source.title}</summary>
+        <small>연결 근거 · {entry.reason}</small>
+        <Prose body={block.slice(block.indexOf('\n\n') + 2).replace(/\n\n---\n\n$/, '')} />
+        <div className="row">
+          <button className="link" onClick={() => open(source)}>
+            <FileText />
+            {source.kind === 'raw' ? '원본 보기' : '출처 보기'}
+          </button>
+          {!doc.trashed && merge && (
+            <button className="link" onClick={() => merge(source.id)}>
+              <Sparkles />
+              본문에 통합 검토
+            </button>
+          )}
+          {!doc.trashed && (
+            <button
+              className="quiet"
+              onClick={() => {
+                if (
+                  confirm(
+                    '이 문서에서 ‘' +
+                      source.title +
+                      '’의 자동 발췌와 연결을 제거할까요? 자료와 직접 쓴 본문은 유지됩니다.',
+                  )
+                )
+                  undo(source.id)
+              }}
+            >
+              <RotateCcw />
+              반영 취소
+            </button>
+          )}
+        </div>
+      </details>
+    )
+  })
+  const body = doc.body.slice(offset)
   return (
     <article className="reader pad">
       <div className="line tools">
@@ -192,11 +227,35 @@ export function Reader({
           </span>
         ))}
       </div>
+      {affected.length > 0 && (
+        <details className="linked-pages" open={affected.length <= 3}>
+          <summary>기존 문서 {affected.length}개에 자동 반영</summary>
+          {affected.map((d) => (
+            <button key={d.id} className="link" onClick={() => open(d)}>
+              <Link2 />
+              {d.title}
+            </button>
+          ))}
+        </details>
+      )}
+      {!!sections?.length && (
+        <section className="auto-updates">
+          <div className="line">
+            <strong>
+              <Link2 />
+              자동 반영 · {sections.length}건
+            </strong>
+            <small>최근에 추가한 자료부터 표시</small>
+          </div>
+          {sections}
+          <small>아래는 기존 본문입니다. 내용이 다르면 원본의 결정 날짜를 확인하세요.</small>
+        </section>
+      )}
       {doc.kind === 'raw' ? (
-        <pre className="raw">{doc.body.slice(0, limit)}</pre>
+        <pre className="raw">{body.slice(0, limit)}</pre>
       ) : (
         <Prose
-          body={doc.body.slice(0, limit)}
+          body={body.slice(0, limit)}
           sources={links}
           onSource={(id) => {
             const d = links.find((d) => d.id === id)
@@ -204,7 +263,7 @@ export function Reader({
           }}
         />
       )}
-      {doc.body.length > limit && (
+      {body.length > limit && (
         <button className="outline" onClick={() => setLimit(limit + 80000)}>
           더 읽기
         </button>
