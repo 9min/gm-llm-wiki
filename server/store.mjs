@@ -12,7 +12,15 @@ import { join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { randomUUID as uuid } from 'node:crypto'
 
-export const defaultHome = resolve(process.env.FOLIO_HOME || join(homedir(), '.folio-wiki'))
+// Keep existing libraries in place across the rename.
+export function resolveHome(home, env) {
+  const current = join(home, '.gm-llm-wiki')
+  const previous = join(home, '.folio-wiki')
+  const fallback = !existsSync(current) && existsSync(previous) ? previous : current
+  return resolve(env.GM_LLM_WIKI_HOME || env.FOLIO_HOME || fallback)
+}
+export const defaultHome = resolveHome(homedir(), process.env)
+
 const key = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export class Problem extends Error {
   constructor(message, status = 400) {
@@ -226,15 +234,15 @@ export function createStore(root = defaultHome, { init = true } = {}) {
   }
   function backup(wid) {
     const workspaces = wid ? [read(wid)] : list().map((w) => read(w.id))
-    return { format: 'folio-wiki', version: 1, exportedAt: now(), workspaces }
+    return { format: 'gm-llm-wiki', version: 1, exportedAt: now(), workspaces }
   }
   function restore(data) {
     check(
-      data?.format === 'folio-wiki' &&
+      ['gm-llm-wiki', 'folio-wiki'].includes(data?.format) &&
         data.version === 1 &&
         Array.isArray(data.workspaces) &&
         data.workspaces.length > 0,
-      'Folio 백업 파일을 선택하세요.',
+      'gm-llm-wiki 백업 파일을 선택하세요.',
     )
     const used = new Set(list().map((w) => w.name))
     const batch = data.workspaces.map((w) => {

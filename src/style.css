@@ -258,17 +258,15 @@ header {
   flex: none;
 }
 .brand {
-  font:
-    bold 30px/1.1 Georgia,
-    'Times New Roman',
-    serif;
-  letter-spacing: -1.3px;
-  gap: 9px;
+  font-size: 19px;
+  font-weight: 760;
+  letter-spacing: -0.045em;
+  gap: 7px;
   color: #153e32;
 }
 .brand img {
-  width: 33px;
-  height: 35px;
+  width: 29px;
+  height: 31px;
 }
 .brandbar .icon {
   color: #7b867e;

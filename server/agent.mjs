@@ -130,7 +130,7 @@ export function promptFor(ctx) {
 }
 // Use a fixed, local CLI with stdin. No user-supplied command or shell string.
 export async function runAgent(ctx, signal) {
-  const dir = mkdtempSync(join(tmpdir(), 'folio-run-'))
+  const dir = mkdtempSync(join(tmpdir(), 'gm-llm-wiki-run-'))
   const out = join(dir, 'reply.json'),
     spec = join(dir, 'schema.json')
   try {

@@ -59,7 +59,7 @@ export function app({ store = createStore(), agent = runAgent, login = connected
         check(
           req.method === 'POST' &&
             req.headers['content-type'] === 'application/json' &&
-            req.headers['x-folio'] === '1',
+            (req.headers['x-gm-llm-wiki'] === '1' || req.headers['x-folio'] === '1'),
           '앱에서 다시 요청하세요.',
           403,
         )
@@ -144,7 +144,7 @@ export function start() {
   })
   server.listen(port, '127.0.0.1', () => {
     const url = 'http://127.0.0.1:' + server.address().port
-    console.log('Folio  ' + url + '\n데이터  ' + defaultHome + '\n종료  Ctrl+C')
+    console.log('gm-llm-wiki  ' + url + '\n데이터  ' + defaultHome + '\n종료  Ctrl+C')
     if (process.argv.includes('--open')) {
       const [cmd, ...args] =
         process.platform === 'win32'

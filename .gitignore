@@ -8,6 +8,9 @@ data/
 .folio/
 backups/
 *.folio.json
+gm-llm-wiki-*.json
+.gm-llm-wiki/
+*.gm-llm-wiki-lock
 *.zip
 *.tsbuildinfo
 coverage/

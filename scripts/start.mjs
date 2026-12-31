@@ -9,7 +9,7 @@ if (major < 22 || (major === 22 && minor < 14)) {
   process.exit(1)
 }
 const lock = readFileSync('package-lock.json', 'utf8')
-const stamp = join('node_modules', '.folio-lock')
+const stamp = join('node_modules', '.gm-llm-wiki-lock')
 function npm(...args) {
   const r = spawnSync(process.execPath, [process.env.npm_execpath, ...args], { stdio: 'inherit' })
   if (r.status !== 0) process.exit(r.status || 1)
@@ -18,7 +18,7 @@ const ready = ['vite/bin/vite.js', 'typescript/bin/tsc', '@openai/codex/bin/code
   existsSync(join('node_modules', f)),
 )
 if (!ready || (existsSync(stamp) && readFileSync(stamp, 'utf8') !== lock)) {
-  console.log('Folio 프로그램 구성 요소를 설치합니다…')
+  console.log('gm-llm-wiki 프로그램 구성 요소를 설치합니다…')
   npm('ci', '--include=dev', '--no-fund')
 }
 npm('run', 'build')

@@ -4,12 +4,12 @@ import { mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
-import { createStore } from '../server/store.mjs'
+import { createStore, resolveHome } from '../server/store.mjs'
 import { app } from '../server/index.mjs'
 import { context, promptFor } from '../server/agent.mjs'
 
 function newHome(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'folio-test-'))
+  const dir = mkdtempSync(join(tmpdir(), 'gm-llm-wiki-test-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
@@ -78,7 +78,7 @@ test('all or one workspace is restored without overwrite including trash, tags a
 test('CLI backup and restore work between separate directories with spaces', (t) => {
   const a = newHome(t),
     b = newHome(t),
-    target = join(a, '백업 파일.folio.json')
+    target = join(a, 'gm-llm-wiki-백업 파일.json')
   const store = createStore(a)
   store.change(store.list()[0].id, [doc('제목', '새 PC')])
   for (const [home, task] of [
@@ -86,7 +86,7 @@ test('CLI backup and restore work between separate directories with spaces', (t)
     [b, 'restore'],
   ]) {
     const result = spawnSync(process.execPath, ['server/transfer.mjs', task, target], {
-      env: { ...process.env, FOLIO_HOME: home },
+      env: { ...process.env, GM_LLM_WIKI_HOME: home },
     })
     assert.equal(result.status, 0, result.stderr.toString())
   }
@@ -135,12 +135,12 @@ test('loopback API previews inputs and requires confirmation before agent call, 
   const post = (route, value, headers = {}) =>
     fetch(url + '/api/' + route, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Folio': '1', ...headers },
+      headers: { 'Content-Type': 'application/json', 'X-GM-LLM-Wiki': '1', ...headers },
       body: JSON.stringify({ workspace, ...value }),
     })
   const args = { ids: [one.id], skill: 'wiki-query', question: '제목' }
   assert.equal((await post('read', {}, { Origin: 'https://invalid.example' })).status, 403)
-  assert.equal((await post('read', {}, { 'X-Folio': '0' })).status, 403)
+  assert.equal((await post('read', {}, { 'X-GM-LLM-Wiki': '0' })).status, 403)
   assert.equal((await post('run', args)).status, 409)
   const preview = (await (await post('context', args)).json()).sources
   assert.equal(calls, 0)
@@ -151,4 +151,24 @@ test('loopback API previews inputs and requires confirmation before agent call, 
   store.change(workspace, [{ ...one, body: '수정' }])
   assert.equal((await post('run', { ...args, preview })).status, 409)
   assert.equal(calls, 1)
+})
+
+test('renamed app reuses existing libraries and imports older backups', (t) => {
+  const root = newHome(t)
+  const current = join(root, '.gm-llm-wiki')
+  const previous = join(root, '.folio-wiki')
+  assert.equal(resolveHome(root, {}), current)
+  const old = createStore(previous)
+  const id = old.list()[0].id
+  old.change(id, [doc('개인 기록', '이전 자료')])
+  assert.equal(resolveHome(root, {}), previous)
+  assert.deepEqual(createStore(resolveHome(root, {})).read(id), old.read(id))
+  const backup = old.backup()
+  assert.equal(backup.format, 'gm-llm-wiki')
+  const fresh = createStore(current, { init: false })
+  const [restored] = fresh.restore({ ...backup, format: 'folio-wiki' })
+  assert.deepEqual(fresh.read(restored.id).docs, old.read(id).docs)
+  assert.equal(resolveHome(root, {}), current)
+  assert.equal(resolveHome(root, { FOLIO_HOME: previous }), previous)
+  assert.equal(resolveHome(root, { FOLIO_HOME: previous, GM_LLM_WIKI_HOME: current }), current)
 })

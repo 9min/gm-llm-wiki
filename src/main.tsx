@@ -175,11 +175,11 @@ function App() {
   }
   async function load(chosen?: string) {
     const data = await api<Init>('init')
-    const selected =
-      data.workspaces.find((w) => w.id === (chosen || localStorage.getItem('folio.active'))) ||
-      data.workspaces[0]
+    const activeId =
+      chosen || localStorage.getItem('gm-llm-wiki.active') || localStorage.getItem('folio.active')
+    const selected = data.workspaces.find((w) => w.id === activeId) || data.workspaces[0]
     const next = await api<Wiki>('read', { workspace: selected.id })
-    localStorage.setItem('folio.active', next.id)
+    localStorage.setItem('gm-llm-wiki.active', next.id)
     setInitial(data)
     setWiki(next)
     setFailure('')
@@ -256,7 +256,7 @@ function App() {
   if (!wiki)
     return (
       <div className="loading">
-        <img src="/folio.svg" alt="" />
+        <img src="/gm-llm-wiki.svg" alt="" />
         {failure || '위키를 열고 있습니다…'}
         {failure && (
           <button className="outline" onClick={() => location.reload()}>
@@ -356,10 +356,10 @@ function App() {
       try {
         data = JSON.parse(await f.text())
       } catch {
-        throw Error('Folio 백업 파일을 선택하세요.')
+        throw Error('gm-llm-wiki 백업 파일을 선택하세요.')
       }
-      if (!Array.isArray(data?.workspaces) || data.format !== 'folio-wiki')
-        throw Error('Folio 백업 파일을 선택하세요.')
+      if (!Array.isArray(data?.workspaces) || !['gm-llm-wiki', 'folio-wiki'].includes(data.format))
+        throw Error('gm-llm-wiki 백업 파일을 선택하세요.')
       if (
         !confirm(
           '워크스페이스 ' +
@@ -377,7 +377,7 @@ function App() {
     action(async () => {
       const content = await api('backup', backup === 'current' ? workspace : {})
       download(
-        'Folio-' + (backup === 'current' ? w.name : '전체') + '-' + Date.now() + '.folio.json',
+        'gm-llm-wiki-' + (backup === 'current' ? w.name : '전체') + '-' + Date.now() + '.json',
         JSON.stringify(content),
       )
       notify('백업을 다운로드했습니다. 파일을 안전하게 보관하세요.')
@@ -635,7 +635,7 @@ function App() {
         <section>
           <h2>다른 PC에서 복원</h2>
           <p>
-            새 PC에서 앱을 설치한 후 이곳에서 .folio.json 파일을 선택하세요. 기존 위키를 유지하고 새
+            새 PC에서 앱을 설치한 후 이곳에서 백업 JSON 파일을 선택하세요. 기존 위키를 유지하고 새
             워크스페이스로 복원합니다.
           </p>
           <button className="outline" onClick={() => restore.current?.click()}>
@@ -766,8 +766,8 @@ function App() {
       <aside className="side">
         <div className="brandbar">
           <button className="brand" onClick={() => go('home')}>
-            <img src="/folio.svg" alt="" />
-            Folio
+            <img src="/gm-llm-wiki.svg" alt="" />
+            gm-llm-wiki
           </button>
           <button
             className="icon"

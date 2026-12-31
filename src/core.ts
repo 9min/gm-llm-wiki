@@ -50,13 +50,13 @@ export async function api<T>(route: string, data: unknown = {}, signal?: AbortSi
   try {
     res = await fetch('/api/' + route, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Folio': '1' },
+      headers: { 'Content-Type': 'application/json', 'X-GM-LLM-Wiki': '1' },
       body: JSON.stringify(data),
       signal,
     })
   } catch (e) {
     if (signal?.aborted) throw e
-    throw Error('로컬 앱에 연결할 수 없습니다. Folio가 실행 중인지 확인하세요.')
+    throw Error('로컬 앱에 연결할 수 없습니다. gm-llm-wiki가 실행 중인지 확인하세요.')
   }
   const value = await res.json()
   if (!res.ok) throw Error(value.error || '작업을 완료하지 못했습니다.')

@@ -1,22 +1,22 @@
-# Folio · 개인 LLM 위키
+# gm-llm-wiki · 개인 LLM 위키
 
 한 PC에서 여러 위키를 분리해 관리하는 한국어 로컬 웹 앱입니다. Markdown 문서와 원본을 보관하고, Codex로 출처를 확인하며 질문하거나 새 문서 초안을 만들 수 있습니다.
 
-![Folio 개인 위키 홈](docs/home.png)
+![gm-llm-wiki 개인 위키 홈](docs/home.png)
 
 ## 새 PC에서 시작하기
 
 **[Node.js 24](https://nodejs.org/)와 npm**을 먼저 설치하세요. 첫 실행에는 패키지를 내려받기 위한 인터넷 연결이 필요합니다.
 
-1. 개인 GitHub 계정으로 로그인한 뒤 [저장소](https://github.com/9min/llm-wiki)에서 **Code → Download ZIP**을 선택하고 압축을 풉니다. Git을 써도 됩니다.
-2. macOS에서는 **Folio.command**, Windows에서는 **Folio.cmd**를 실행하세요. 터미널 창은 사용하는 동안 열어 둡니다. macOS에서 다운로드한 파일의 실행이 제한되면 폴더에서 터미널을 열고 아래의 npm 명령으로 실행하세요.
-3. 브라우저에서 [Folio](http://127.0.0.1:4317)를 엽니다. 새 PC의 첫 화면에는 비어 있는 **개인 위키**가 하나 있습니다. 왼쪽 위 이름을 클릭하면 다른 워크스페이스를 만들 수 있습니다.
+1. 개인 GitHub 계정으로 로그인한 뒤 [저장소](https://github.com/9min/gm-llm-wiki)에서 **Code → Download ZIP**을 선택하고 압축을 풉니다. Git을 써도 됩니다.
+2. macOS에서는 **gm-llm-wiki.command**, Windows에서는 **gm-llm-wiki.cmd**를 실행하세요. 터미널 창은 사용하는 동안 열어 둡니다. macOS에서 다운로드한 파일의 실행이 제한되면 폴더에서 터미널을 열고 아래의 npm 명령으로 실행하세요.
+3. 브라우저에서 [gm-llm-wiki](http://127.0.0.1:4317)를 엽니다. 새 PC의 첫 화면에는 비어 있는 **개인 위키**가 하나 있습니다. 왼쪽 위 이름을 클릭하면 다른 워크스페이스를 만들 수 있습니다.
 
 Git으로 시작할 때는 저장소 접근 권한이 있는 계정으로 다음을 실행합니다.
 
 ```sh
-git clone https://github.com/9min/llm-wiki.git
-cd llm-wiki
+git clone https://github.com/9min/gm-llm-wiki.git
+cd gm-llm-wiki
 npm start
 ```
 
@@ -56,23 +56,24 @@ npm run login
 **GitHub에는 프로그램 코드와 기본 스킬이 들어 있습니다. 위키 내용과 로그인은 따로 관리합니다.** 문서가 필요 없다면 새 PC에서 앱을 설치하는 것만으로 충분합니다.
 
 1. 기존 PC에서 **설정 및 백업 → 모든 워크스페이스 → 백업 다운로드**를 선택합니다. 현재 위키만 내보내는 옵션도 있습니다.
-2. 내려받은 `*.folio.json`을 개인 저장 장치 등으로 안전하게 옮기세요. 원본, 문서, 태그, 출처 연결, 즐겨찾기와 휴지통을 포함한 평문입니다. 저장하지 않은 초안과 로그인 정보는 포함하지 않습니다.
+2. 내려받은 `gm-llm-wiki-*.json`을 개인 저장 장치 등으로 안전하게 옮기세요. 원본, 문서, 태그, 출처 연결, 즐겨찾기와 휴지통을 포함한 평문입니다. 저장하지 않은 초안과 로그인 정보는 포함하지 않습니다.
 3. 새 PC에서 앱을 설치하고 **설정 및 백업 → 백업 파일 선택**을 누릅니다. 기존 위키를 덮어쓰지 않고 새 워크스페이스를 만듭니다. 이름이 겹치면 뒤에 (복원 1) 등이 붙습니다.
 4. 문서 수와 연결을 확인한 후 필요하면 새 PC에서 Codex에 로그인합니다. 두 PC 사이에서 변경 사항이 자동 동기화되지는 않습니다.
 
 터미널에서도 모든 워크스페이스를 백업·복원할 수 있습니다. 64 MiB를 넘는 백업의 복원은 터미널을 사용하세요. 백업 명령은 같은 경로에 파일이 이미 있으면 중단합니다.
 
 ```sh
-npm run backup -- "../my-wiki.folio.json"
-npm run restore -- "../my-wiki.folio.json"
+npm run backup -- "../gm-llm-wiki-backup.json"
+npm run restore -- "../gm-llm-wiki-backup.json"
 ```
 
 ## 저장 위치와 실행 환경
 
-- 기본 저장 경로는 사용자 홈의 `.folio-wiki`입니다. macOS와 Linux는 `~/.folio-wiki`, Windows는 `%USERPROFILE%\.folio-wiki`입니다.
+- 기본 저장 경로는 사용자 홈의 `.gm-llm-wiki`입니다. macOS와 Linux는 `~/.gm-llm-wiki`, Windows는 `%USERPROFILE%\.gm-llm-wiki`입니다.
+- 이전 버전에서 사용하던 `~/.folio-wiki`만 있다면 그 폴더를 그대로 사용합니다. 기존 `FOLIO_HOME` 설정과 `*.folio.json` 백업도 지원합니다. 두 환경 변수가 모두 있으면 `GM_LLM_WIKI_HOME`을 우선합니다.
 - 워크스페이스별 폴더 안에 메타데이터 `workspace.json`, 원본 텍스트 `raw/`, Markdown 본문 `wiki/`가 있습니다. 파일명은 내부 ID이므로 직접 이름을 바꾸거나 폴더를 이동하지 마세요. 개별 문서는 읽기 화면에서 제목으로 다운로드할 수 있습니다.
 - 로컬 웹 서버는 `127.0.0.1`에만 바인딩합니다. 워크스페이스는 한 사용자의 작업 구분 단위입니다. 사용자 인증, 팀별 접근 권한과 네트워크 공유는 제공하지 않습니다. 인터넷이나 사내망에 포트를 공개하지 마세요.
-- 환경 변수 `PORT`로 포트를, `FOLIO_HOME`으로 저장 폴더를 지정할 수 있습니다. 저장소 외부의 개인 폴더를 쓰세요. 같은 폴더에는 서버 한 개만 실행하세요.
+- 환경 변수 `PORT`로 포트를, `GM_LLM_WIKI_HOME`으로 저장 폴더를 지정할 수 있습니다. 저장소 외부의 개인 폴더를 쓰세요. 같은 폴더에는 서버 한 개만 실행하세요.
 - 브라우저 메모리에 현재 위키를 불러오는 구조이므로 개인용 텍스트 자료에 적합합니다. PDF·Word·이미지는 텍스트로 변환한 후 추가하세요.
 
 ## 개발과 업데이트
@@ -91,4 +92,4 @@ npm run serve
 - `src/`에 화면, `server/store.mjs`에 문서와 백업 처리, `server/agent.mjs`에 자료 선택과 Codex 실행 코드가 있습니다.
 - `skills/`에 앱 전용 Markdown 지침을 추가하고 새로고침하면 스킬 목록에 표시됩니다. 영문 소문자, 숫자와 하이픈으로 파일 이름을 정합니다. 첫 네 줄에 제목, 모드(`draft` 또는 `answer`), 설명, 기본 요청을 쓰고 다섯째 줄 `---` 아래에 지침을 씁니다. [예시](skills/wiki-meeting.md)를 참고하세요.
 - Codex는 매번 임시 작업 폴더에서 읽기 전용 설정으로 실행합니다. 이 앱의 스킬은 전역 Codex 스킬과 별개입니다. 원본과 문서는 앱 서버에서만 저장합니다.
-- 오류가 발생하면 `node -v`와 `npm -v`를 확인하고 `npm ci` 후 다시 실행하세요. 기본 포트가 사용 중이면 기존 Folio 탭을 확인하거나 포트를 변경하세요.
+- 오류가 발생하면 `node -v`와 `npm -v`를 확인하고 `npm ci` 후 다시 실행하세요. 기본 포트가 사용 중이면 기존 gm-llm-wiki 탭을 확인하거나 포트를 변경하세요.
