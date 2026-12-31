@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
+  ArrowLeft,
   ArrowRight,
   BookOpen,
   CircleHelp,
@@ -16,7 +17,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
-import { tutorialLabel } from './learning'
+import { focusOnOpen, lessons, tutorialLabel } from './learning'
 import { SearchText } from './SearchText'
 import type { Page } from './core'
 import './guide.css'
@@ -58,7 +59,7 @@ const topics: Topic[] = [
       '홈에 PDF·Excel·Word 파일을 끌어 놓거나 ‘파일 선택’을 누르세요. 한 번에 30개, 문서 파일당 25 MB까지 가능합니다.',
       '결과에서 ‘문서 열기’를 누르세요. 페이지, 시트, 단락 순서로 정리된 위키와 추출한 원본 텍스트가 함께 저장됩니다.',
       'MD·TXT·CSV·JSON·LOG는 1 MB 이하의 UTF-8 텍스트를 사용하세요. 메모는 ‘텍스트 입력’에서 붙여넣고 ‘원본 저장 후 정리’를 누르세요.',
-      '텍스트는 원본으로 보관됩니다. AI로 위키를 만들려면 원본을 열고 ‘자료 정리’를 선택하세요.',
+      '텍스트는 원본으로 보관됩니다. 원본을 열고 ‘자료 정리’를 선택하면 Codex 로그인 후 AI로 초안을 만들 수 있습니다.',
     ],
     tip: '원본 파일은 따로 보관하세요. 파일명과 추출한 내용이 같으면 이미 연결된 위키를 유지합니다.',
     action: 'import',
@@ -71,7 +72,7 @@ const topics: Topic[] = [
     title: '나중에 다시 찾기 쉽게 쓰려면',
     steps: [
       '상단 ‘새 문서’를 누르거나 읽는 문서에서 ‘편집’을 선택하세요. 제목에 프로젝트 이름과 업무를 함께 적어 보세요.',
-      '태그는 쉼표로 구분하고, 본문은 ‘## 결정 사항’처럼 제목을 붙여 나누세요. ‘분할’에서 작성 결과를 바로 볼 수 있습니다.',
+      '태그는 쉼표로 구분하세요. 본문에 ‘## 결정 사항’은 제목으로, ‘**금요일**’은 굵게 표시됩니다. ‘분할’에서 결과를 미리 보세요.',
       '아래의 ‘연결 문서 및 출처’를 펼쳐 참고한 문서를 찾아 선택하세요.',
       '‘저장’이나 ⌘/Ctrl + S로 위키에 반영하세요. 이 탭의 임시 저장은 탭을 닫으면 사라질 수 있습니다.',
     ],
@@ -88,7 +89,7 @@ const topics: Topic[] = [
       '‘원본 자료’에서 파일을 열고 ‘자료 정리’를 누르세요. 회의록에서 담당자와 할 일을 뽑을 때는 ‘회의록 정리’를 선택하세요.',
       'AI 도우미에서 ‘참고 자료’를 열어 필요한 파일만 고르세요. ‘저장 방식’에서 새 문서나 보완할 기존 문서를 선택합니다.',
       '요청을 적고 위쪽 화살표로 ‘참고 자료 확인’을 여세요. 파일명을 눌러 보낼 부분을 읽은 뒤 ‘Codex 실행’을 누르세요.',
-      '답변을 읽고 ‘문서로 편집’ → ‘저장’을 누르세요. 기존 문서를 보완할 때는 ‘원문과 변경점 비교’ → ‘수정안 검토’로 확인합니다.',
+      '답변의 인용 번호를 눌러 출처와 대조한 뒤 ‘문서로 편집’ → ‘저장’을 누르세요. 기존 문서 보완은 ‘원문과 변경점 비교’ → ‘수정안 검토’로 확인합니다.',
     ],
     tip: 'AI 도우미의 초안은 직접 저장합니다. PDF·Excel·Word 파일에 별도로 켜 둔 Codex 자동 요약은 해당 위키에 바로 저장됩니다.',
     action: 'agent',
@@ -195,22 +196,54 @@ function recommended(page: Page, raw: boolean, hasWiki: boolean) {
   return raw ? 'organize' : 'start'
 }
 
-type Props = {
-  page: Page
-  raw: boolean
-  hasWiki: boolean
-  step: number
-  start: () => void
-  tour: () => void
-  close: () => void
-  actions: Record<Action, [string, () => void]>
-}
+// Within practice, help explains the current task without leaving the exercise.
+const practiceTips = [
+  [
+    'import',
+    '‘주간 회의.txt’는 화면에 준비된 예제입니다. 파일을 찾을 필요 없이 ‘예제 파일 가져오기’를 누르세요.',
+  ],
+  [
+    'organize',
+    '이번 요청은 미리 작성되어 있습니다. ‘참고 자료 확인’을 누르면 전송 전에 원문을 볼 수 있습니다.',
+  ],
+  ['connect', '‘Codex 실행 연습’을 눌러도 자료가 전송되지 않습니다. 로그인 없이 계속하세요.'],
+  [
+    'organize',
+    '첫 항목의 숫자 1을 누르면 회의 메모가 펼쳐집니다. 배포 시각을 비교하고 ‘문서로 편집’을 누르세요.',
+  ],
+  [
+    'edit',
+    '제목을 ‘이번 주 배포 일정’으로 바꿔 보세요. 본문의 [1]을 남겨 두면 저장 후 원본을 열 수 있습니다.',
+  ],
+  [
+    'find',
+    '인용 번호를 지웠어도 ‘연결 문서 및 출처’ 아래의 파일 이름을 누르면 연습을 마칠 수 있습니다.',
+  ],
+  ['start', '내 자료가 아직 없다면 ‘예제 위키 만들기’를 선택해 가상의 팀 문서를 둘러보세요.'],
+]
+type Props = { step: number; close: () => void } & (
+  | { inTutorial: true }
+  | {
+      inTutorial?: false
+      page: Page
+      raw: boolean
+      hasWiki: boolean
+      start: () => void
+      tour: () => void
+      actions: Record<Action, [string, () => void]>
+    }
+)
 
-export function Guide({ page, raw, hasWiki, step, start, tour, close, actions }: Props) {
-  const initial = recommended(page, raw, hasWiki)
+export function Guide(props: Props) {
+  const { inTutorial, step, close } = props
+  const initial = inTutorial ? practiceTips[step][0] : recommended(props.page, props.raw, props.hasWiki)
   const [selected, pick] = useState(initial)
   const [q, setQ] = useState('')
   const field = useRef<HTMLInputElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  useLayoutEffect(() => {
+    focusOnOpen(matchMedia('(pointer: fine)').matches ? field.current : heading.current)
+  }, [])
   const terms = q.trim().normalize().toLowerCase().split(/\s+/).filter(Boolean)
   const matches = (text: string) => {
     const folded = text.toLowerCase().replace(/\s/g, '')
@@ -221,6 +254,12 @@ export function Guide({ page, raw, hasWiki, step, start, tour, close, actions }:
   )
   if (terms.length) hits.sort((a, b) => Number(matches(b.label)) - Number(matches(a.label)))
   const topic = hits.find((t) => t.id === selected) ?? hits[0]
+  const practiceHint = inTutorial && initial === topic?.id && !terms.length
+  const caption = practiceHint
+    ? lessons[step]
+      ? step + 1 + '단계 · ' + lessons[step]
+      : '실습 완료'
+    : '현재 화면에 맞는 사용법'
   const clear = () => {
     setQ('')
     pick(initial)
@@ -231,10 +270,12 @@ export function Guide({ page, raw, hasWiki, step, start, tour, close, actions }:
     <section className="guide">
       <div className="help-top">
         <CircleHelp />
-        <h2>사용법 가이드</h2>
-        <button className="link" onClick={start}>
-          <Route />
-          {tutorialLabel(step)}
+        <h2 ref={heading} tabIndex={-1}>
+          사용법 가이드
+        </h2>
+        <button className="link" onClick={inTutorial ? close : props.start}>
+          {inTutorial ? <ArrowLeft /> : <Route />}
+          {inTutorial ? '실습으로 돌아가기' : tutorialLabel(step)}
         </button>
         <button className="icon" aria-label="가이드 닫기" onClick={close}>
           <X />
@@ -246,7 +287,6 @@ export function Guide({ page, raw, hasWiki, step, start, tour, close, actions }:
             <Search />
             <input
               ref={field}
-              autoFocus={matchMedia('(pointer: fine)').matches}
               type="text"
               aria-label="사용법 검색"
               maxLength={120}
@@ -296,13 +336,16 @@ export function Guide({ page, raw, hasWiki, step, start, tour, close, actions }:
                 {terms.length
                   ? '검색 결과 ' + hits.length + '개'
                   : initial === topic.id
-                    ? '현재 화면에 맞는 사용법'
+                    ? caption
                     : topic.label}
               </span>
-              <button className="link" onClick={tour}>
-                화면 둘러보기 <ArrowRight />
-              </button>
+              {!inTutorial && (
+                <button className="link" onClick={props.tour}>
+                  화면 둘러보기 <ArrowRight />
+                </button>
+              )}
             </div>
+            {practiceHint && <p className="practice-hint">{practiceTips[step][1]}</p>}
             <h3>{highlight(topic.title)}</h3>
             <ol>
               {topic.steps.map((line) => (
@@ -313,10 +356,12 @@ export function Guide({ page, raw, hasWiki, step, start, tour, close, actions }:
               <BookOpen />
               <span>{highlight(topic.tip)}</span>
             </div>
-            <button className="outline" onClick={actions[topic.action][1]}>
-              {actions[topic.action][0]}
-              <ArrowRight />
-            </button>
+            {!inTutorial && (
+              <button className="outline" onClick={props.actions[topic.action][1]}>
+                {props.actions[topic.action][0]}
+                <ArrowRight />
+              </button>
+            )}
           </article>
         ) : (
           <div className="guide-article">

@@ -18,10 +18,19 @@ dialog:has(.tour-card)::backdrop {
 }
 .tour-ring {
   position: absolute;
-  pointer-events: none;
+  min-height: 0;
+  background: transparent;
+  transition: none;
   border-radius: 10px;
   outline: 2px solid var(--accent);
   box-shadow: 0 0 0 150vmax rgb(12 18 43 / 58%);
+}
+.tour-ring[hidden] {
+  display: none;
+}
+.tour-start {
+  width: 100%;
+  margin-top: 8px;
 }
 .tour-card {
   position: absolute;

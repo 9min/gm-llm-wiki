@@ -77,7 +77,8 @@ try {
   await checkTarget('import')
   await page.setViewportSize({ width: 390, height: 760 })
   await checkTarget('import')
-  await click('다음')
+  // Clicking a highlighted control must not dismiss the tour or import real files.
+  await page.locator('.tour-ring').click()
   await checkTarget('create')
   await click('다음')
   await checkTarget('search')
@@ -115,6 +116,18 @@ try {
   await heading('어떤 자료를 보낼까요?')
   await click('이전 단계')
   await click('나중에 계속')
+  await btn('튜토리얼 이어하기').click()
+  await heading('정리할 내용을 확인하세요')
+  await page.keyboard.press('Tab')
+  assert(
+    await btn('참고 자료 확인', page.locator('dialog')).evaluate((el) => el === document.activeElement),
+  )
+  await page.keyboard.press('?')
+  await heading('원본을 위키 문서로 정리하려면')
+  assert.match(await page.locator('.practice-hint').innerText(), /참고 자료 확인/)
+  await page.keyboard.press('Escape')
+  await heading('정리할 내용을 확인하세요')
+  await click('나중에 계속')
   await reload()
   await btn('튜토리얼 이어하기').click()
   await heading('정리할 내용을 확인하세요')
@@ -122,16 +135,31 @@ try {
   await click('Codex 실행 연습')
   await heading('원본과 초안을 비교하세요')
   await page.locator('.tutorial .citation').click()
-  assert.match(await page.locator('.memo-source').innerText(), /금요일 오후 3시/)
-  await click('문서로 편집')
+  assert.equal(await page.locator('.memo-source mark').innerText(), '금요일 오후 3시')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
   const practice = page.locator('.tutorial')
   const title = practice.getByRole('textbox', { name: '문서 제목' })
   await title.fill(' ')
   assert(await btn('저장', practice).isDisabled())
   await title.fill('실습 전용 제목')
-  await practice.getByRole('textbox', { name: '문서 본문' }).fill('바꾼 본문 [1]')
-  await click('저장')
+  const practiceBody = practice.getByRole('textbox', { name: '문서 본문' })
+  await practiceBody.fill('바꾼 본문 [1]')
+  await practiceBody.press('?')
+  await click('사용법 가이드')
+  await heading('나중에 다시 찾기 쉽게 쓰려면')
+  assert.match(await page.locator('.practice-hint').innerText(), /이번 주 배포 일정/)
+  await page.getByRole('textbox', { name: '사용법 검색' }).fill('백업')
+  await heading('문서를 복구하거나 다른 PC로 옮기려면')
+  await click('실습으로 돌아가기')
+  // A stray click outside the dialog shouldn't discard practice edits.
+  await page.mouse.click(4, 4)
+  assert.equal(await title.inputValue(), '실습 전용 제목')
+  assert.equal(await practiceBody.inputValue(), '바꾼 본문 [1]?')
+  await practiceBody.press('Control+s')
   await practice.getByText('실습 전용 제목').waitFor()
+  await click('이전 단계')
+  await practiceBody.press('Meta+s')
   await practice.locator('.citation').click()
   await heading('첫 위키 연습을 마쳤습니다')
   await click('연습 마치기')
@@ -230,6 +258,71 @@ try {
   assert.deepEqual(store.backup().workspaces, original.workspaces)
   assert.deepEqual(errors, [])
   console.log('✓ narrow screens, accessible topic chooser, workspace menu and handoff to real import')
+
+  // Playwright normally scrolls before a click. Check the first view on a
+  // touch screen before each tap so a buried next action fails the test.
+  page = await browser.newPage({
+    viewport: { width: 320, height: 568 },
+    isMobile: true,
+    hasTouch: true,
+  })
+  page.setDefaultTimeout(5500)
+  page.on('pageerror', (e) => errors.push(e.message))
+  await page.goto(url, { waitUntil: 'networkidle' })
+  await btn('화면 둘러보기').tap()
+  const visibleAction = async (name) => {
+    const action = btn(name, page.locator('dialog'))
+    await action.waitFor()
+    const covered = await action.evaluate((el) => {
+      const { left, right, top, bottom } = el.getBoundingClientRect()
+      const hit = (x, y) => el.contains(document.elementFromPoint(x, y))
+      return (
+        top < 0 ||
+        bottom > innerHeight ||
+        left < 0 ||
+        right > innerWidth ||
+        !hit((left + right) / 2, top + 5) ||
+        !hit((left + right) / 2, bottom - 5)
+      )
+    })
+    assert(!covered, name + ' should be fully visible without scrolling')
+    return action
+  }
+  for (const name of [
+    '다음',
+    '다음',
+    '다음',
+    '다음',
+    '튜토리얼 시작',
+    '예제 파일 가져오기',
+    '참고 자료 확인',
+    'Codex 실행 연습',
+    '1',
+    '문서로 편집',
+  ]) {
+    await (await visibleAction(name)).tap()
+  }
+  await page.locator('.lesson-editor textarea').fill('인용을 지운 실습 본문')
+  await (await visibleAction('저장')).tap()
+  await click('사용법 가이드')
+  assert.match(await page.locator('.practice-hint').innerText(), /인용 번호를 지웠어도/)
+  await click('가이드 닫기')
+  await page.locator('.lesson-example').getByText('인용을 지운 실습 본문').waitFor()
+  await (await visibleAction('주간 회의.txt')).tap()
+  await visibleAction('연습 마치기')
+  await visibleAction('예제 위키 만들기')
+  await (await visibleAction('내 자료 가져오기')).tap()
+  await visibleAction('원본 저장 후 정리')
+  assert(await page.locator('.paste textarea').evaluate((el) => el !== document.activeElement))
+  await close()
+  await btn('메뉴 열기').tap()
+  await btn('사용법 가이드').tap()
+  await click('튜토리얼 다시 보기')
+  await heading('예제 파일을 가져오세요')
+  assert.equal(runs, 0)
+  assert.deepEqual(store.backup().workspaces, original.workspaces)
+  assert.deepEqual(errors, [])
+  console.log('✓ first-run touch walkthrough without auto-scroll, source fallback and mobile import')
 } catch (e) {
   if (page) console.error((await page.locator('body').innerText()).slice(-1200))
   throw e

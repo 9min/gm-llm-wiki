@@ -102,6 +102,7 @@ const modalTitles = {
   files: '자료 가져오기',
   guide: '사용법 가이드',
   tutorial: '첫 위키 튜토리얼',
+  lessonGuide: '사용법 가이드',
   tour: '화면 둘러보기',
 }
 type Modal = keyof typeof modalTitles | null
@@ -212,7 +213,7 @@ function App() {
     setModal(m)
   }
   function guide() {
-    if (!lock.current) openModal('guide')
+    if (!lock.current) openModal(modal === 'tutorial' ? 'lessonGuide' : 'guide')
   }
   function tour() {
     if (lock.current) return
@@ -227,6 +228,7 @@ function App() {
   }
   function closeModal() {
     if (lock.current) return
+    if (modal === 'lessonGuide') return openModal('tutorial')
     if (modal === 'import' && (paste || pTitle) && !confirm('작성 중인 자료를 지울까요?')) return
     setModal(null)
     setPaste('')
@@ -325,7 +327,7 @@ function App() {
       }
       if (
         e.key === '?' &&
-        !modal &&
+        (!modal || modal === 'tutorial') &&
         !e.metaKey &&
         !e.ctrlKey &&
         !e.altKey &&
@@ -1168,10 +1170,10 @@ function App() {
           closeModal()
         }}
         onClick={(e) => {
-          if (e.target === dialog.current) closeModal()
+          if (e.target === dialog.current && modal !== 'tutorial') closeModal()
         }}
       >
-        {modal === 'guide' || modal === 'tutorial' || modal === 'tour' ? (
+        {modal === 'guide' || modal === 'tutorial' || modal === 'lessonGuide' || modal === 'tour' ? (
           <Suspense
             fallback={
               <p className="pad" role="status">
@@ -1180,14 +1182,21 @@ function App() {
             }
           >
             {modal === 'tour' ? (
-              <ScreenTour close={closeModal} />
-            ) : modal === 'tutorial' ? (
+              <ScreenTour step={learning.step} start={tutorial} close={closeModal} />
+            ) : modal === 'tutorial' || modal === 'lessonGuide' ? (
               <Tutorial
                 step={learning.step}
                 jump={learning.jump}
                 guide={guide}
+                help={
+                  modal === 'lessonGuide' && (
+                    <Guide inTutorial step={learning.step} close={closeModal} />
+                  )
+                }
                 close={closeModal}
                 bring={bring}
+                exampleLabel={exampleLabel}
+                example={tryExample}
               />
             ) : (
               <Guide
@@ -1303,7 +1312,7 @@ function App() {
             <label className="field">
               텍스트
               <textarea
-                autoFocus
+                autoFocus={matchMedia('(pointer: fine)').matches}
                 value={paste}
                 placeholder="메모나 회의록을 여기에 붙여 넣으세요."
                 onChange={(e) => setPaste(e.target.value)}

@@ -12,6 +12,13 @@ export const lessons = [
 export const tutorialLabel = (step: number) =>
   step === lessons.length ? '튜토리얼 다시 보기' : step ? '튜토리얼 이어하기' : '튜토리얼 시작'
 
+// A cached view mounts before showModal(), but a lazy view can arrive afterwards.
+export function focusOnOpen(target: HTMLElement | null) {
+  if (!target) return
+  target.autofocus = true
+  if (target.closest('dialog[open]')) target.focus({ preventScroll: true })
+}
+
 // Remember only the lesson number and dismissal in this browser. Practice
 // text never belongs to a workspace, a saved draft or a backup.
 const key = 'gm-llm-wiki.tutorial.v1'

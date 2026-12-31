@@ -60,7 +60,8 @@ dialog:has(.guide, .tutorial) {
   color: var(--accent);
   font-weight: 650;
 }
-.guide mark {
+.guide mark,
+.memo-source mark {
   background: color-mix(in srgb, var(--gold) 28%, transparent);
   color: inherit;
 }
@@ -84,6 +85,12 @@ dialog:has(.guide, .tutorial) {
   color: var(--ink);
   margin: 7px 0 12px;
   outline-offset: 4px;
+}
+.practice-hint {
+  margin: 6px 0 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
 }
 .guide-article ol {
   list-style: none;
@@ -257,12 +264,37 @@ dialog:has(.guide, .tutorial) {
 .lesson-example .prose ul {
   margin: 0;
 }
+.lesson-editor {
+  display: grid;
+  gap: inherit;
+  min-width: 0;
+}
+.lesson-editor .line {
+  flex-wrap: nowrap;
+  gap: 10px;
+}
+.lesson-sample {
+  justify-self: end;
+}
 .lesson-example textarea {
   line-height: 1.5;
 }
 .lesson-example .citation {
+  min-width: 32px;
+  min-height: 32px;
+  font-size: 14px;
+  vertical-align: middle;
   color: var(--accent);
   outline: 1px solid var(--accent);
+}
+.lesson-example .citation:focus-visible {
+  outline-width: 2px;
+  outline-offset: 3px;
+}
+.lesson-example details {
+  margin: 0;
+  padding: 0;
+  border: none;
 }
 .lesson-example summary {
   color: var(--accent);
@@ -434,6 +466,24 @@ dialog:has(.guide, .tutorial) {
   }
 }
 @media (max-width: 450px) {
+  dialog:has(.tutorial, .guide) {
+    width: 100%;
+    max-width: 100%;
+    max-height: 100dvh;
+    height: 100dvh;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .help-top {
+    padding-top: max(7px, env(safe-area-inset-top));
+    padding-bottom: 7px;
+  }
+  .lesson-example .citation {
+    min-width: 36px;
+    min-height: 36px;
+  }
   .help-top > svg,
   .help-top .link svg {
     display: none;
@@ -451,9 +501,23 @@ dialog:has(.guide, .tutorial) {
     padding: 13px 16px;
   }
   .lesson-example {
-    gap: 10px;
-    padding: 11px 13px;
-    margin: 14px 0;
+    gap: 9px;
+    padding: 12px;
+    margin: 12px 0;
+  }
+  .lesson-example details p,
+  .lesson-example .memo-source {
+    padding: 9px 10px;
+    line-height: 1.55;
+  }
+  .lesson-editor textarea {
+    padding: 8px 10px;
+  }
+  .lesson-editor input:not([type='checkbox']) {
+    padding: 7px 10px;
+  }
+  .lesson-example .end button {
+    padding-inline: 10px;
   }
   .lesson-example .composer {
     padding: 10px;
@@ -475,5 +539,13 @@ dialog:has(.guide, .tutorial) {
   }
   .lesson-bottom {
     padding-top: 5px;
+  }
+}
+@media (max-width: 450px) and (max-height: 590px) {
+  .lesson-body {
+    padding-block: 9px;
+  }
+  .lesson-body progress {
+    margin: 6px 0;
   }
 }

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Route, X } from 'lucide-react'
+import { focusOnOpen, tutorialLabel } from './learning'
 import './tour.css'
 
 // The active controls stay mounted under the dialog. Point at the visible
@@ -32,9 +33,11 @@ const stops = [
   ],
 ]
 
-export function ScreenTour({ close }: { close: () => void }) {
+type Props = { step: number; start: () => void; close: () => void }
+
+export function ScreenTour({ step, start, close }: Props) {
   const [index, setIndex] = useState(0)
-  const ring = useRef<HTMLDivElement>(null)
+  const ring = useRef<HTMLButtonElement>(null)
   const card = useRef<HTMLElement>(null)
   const [target, title, text] = stops[index]
   useLayoutEffect(() => {
@@ -78,13 +81,21 @@ export function ScreenTour({ close }: { close: () => void }) {
     const observer = new ResizeObserver(position)
     for (const element of [root, ...controls]) observer.observe(element)
     panel.querySelector('.tour-copy')?.scrollTo(0, 0)
-    panel.querySelector('h2')?.focus({ preventScroll: true })
+    focusOnOpen(panel.querySelector('h2'))
     return () => observer.disconnect()
   }, [target])
   const last = index === stops.length - 1
+  const advance = () => (last ? close() : setIndex(index + 1))
   return (
     <>
-      <div className="tour-ring" aria-hidden="true" ref={ring} />
+      <button
+        ref={ring}
+        className="tour-ring"
+        tabIndex={-1}
+        aria-label={last ? '강조된 위치에서 둘러보기 마치기' : '다음 위치 보기'}
+        title={last ? '둘러보기 마치기' : '다음 위치 보기'}
+        onClick={advance}
+      />
       <section
         className="tour-card"
         ref={card}
@@ -114,7 +125,7 @@ export function ScreenTour({ close }: { close: () => void }) {
               <ArrowLeft />
               이전
             </button>
-            <button className="primary" onClick={() => (last ? close() : setIndex(index + 1))}>
+            <button className={last ? 'quiet' : 'primary'} onClick={advance}>
               {last ? (
                 <>
                   둘러보기 마치기
@@ -128,6 +139,11 @@ export function ScreenTour({ close }: { close: () => void }) {
               )}
             </button>
           </div>
+          {last && (
+            <button className="primary tour-start" onClick={start}>
+              <Route /> {tutorialLabel(step)} <ArrowRight />
+            </button>
+          )}
         </div>
       </section>
     </>

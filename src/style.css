@@ -1678,6 +1678,43 @@ dialog:has(.palette) {
   margin: 4px 0 0;
   font-size: 12.5px;
 }
+/* Keep both import paths visible on short screens, including after practice. */
+@media (max-height: 760px), (max-width: 450px) {
+  dialog:has(.paste) {
+    max-height: 96dvh;
+  }
+  .dialog.paste {
+    padding: 14px 18px;
+  }
+  .paste .importdrop {
+    margin-top: 9px;
+    gap: 4px;
+    padding: 12px;
+  }
+  .paste .auto-summary {
+    margin-top: 10px;
+    padding: 9px 12px;
+  }
+  .paste .field,
+  .paste .end {
+    margin: 10px 0 0;
+  }
+  .paste textarea {
+    min-height: clamp(76px, 14dvh, 110px);
+  }
+}
+@media (max-width: 450px) {
+  dialog:has(.paste) {
+    width: 100%;
+    max-width: 100%;
+    max-height: 100dvh;
+    border: none;
+  }
+  .paste .field :is(textarea, input:not([type='checkbox'])) {
+    padding-block: 6px;
+    margin-top: 4px;
+  }
+}
 .file-results ul {
   list-style: none;
   padding: 0;

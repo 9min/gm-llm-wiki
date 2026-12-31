@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowDown,
   ArrowLeft,
@@ -7,6 +7,7 @@ import {
   BookOpen,
   Check,
   CheckCheck,
+  FolderOpen,
   FilePlus2,
   FileText,
   GripVertical,
@@ -20,35 +21,37 @@ import {
 } from 'lucide-react'
 import { Prose } from './Editor'
 import { readFiles } from './core'
-import { lessons } from './learning'
+import { focusOnOpen, lessons } from './learning'
 import './guide.css'
 
 const fileName = '주간 회의.txt'
+const time = '금요일 오후 3시'
 const memo =
-  '금요일 오후 3시에 테스트 서버를 배포하기로 했다. 지수가 목요일까지 결제 취소 기능을 점검한다. 운영 배포일은 아직 정하지 않았다.'
+  time +
+  '에 테스트 서버를 배포한다. 지수는 목요일까지 결제 취소 기능을 점검한다. 운영 배포일은 미정이다.'
 const title = '테스트 서버 배포 계획'
 const draft =
-  '- 테스트 배포는 **금요일 오후 3시**입니다. [1]\n- 지수가 목요일까지 결제 취소 기능을 점검합니다.\n- 운영 배포일은 미정입니다.'
+  '- **' + time + '** 테스트 배포 [1]\n- 지수는 목요일까지 결제 취소 점검\n- 운영 배포일 미정'
 const dragType = 'application/x-gm-wiki-lesson'
 
 const instructions = [
-  ['예제 파일을 가져오세요', '회의 메모를 점선 안으로 끌어 놓으세요. 버튼을 눌러도 됩니다.'],
+  ['예제 파일을 가져오세요', '아래 회의 메모를 점선 안에 놓거나 ‘예제 파일 가져오기’를 누르세요.'],
   [
     '정리할 내용을 확인하세요',
-    '텍스트를 가져오면 원본이 보관되고 AI 도우미에 첨부됩니다. 요청을 읽고 화살표를 눌러 보세요.',
+    '‘자료 정리’는 원본으로 위키 초안을 만드는 AI 스킬입니다. 예시 요청을 읽고 ‘참고 자료 확인’을 누르세요.',
   ],
   [
     '어떤 자료를 보낼까요?',
-    '아래 원문을 확인하세요. 실제 앱에서 ‘Codex 실행’을 누르면 표시된 자료가 전송되고 계정 사용량이 적용됩니다.',
+    '실제로 실행하면 원문이 Codex에 전송되고 계정 사용량에 포함됩니다. 여기서는 예시 답변을 봅니다.',
   ],
+  ['원본과 초안을 비교하세요', '첫 문장 옆의 숫자 1을 눌러 배포 시각이 원본과 같은지 확인하세요.'],
   [
-    '원본과 초안을 비교하세요',
-    '인용 번호를 누르면 근거가 보입니다. 배포 시간이 맞는지 확인한 뒤 초안을 편집기로 옮기세요.',
+    '위키 문서로 저장하세요',
+    '제목을 바꿔 보세요. **로 감싼 글은 굵게, [1]은 출처 버튼으로 표시됩니다.',
   ],
-  ['위키 문서로 저장하세요', '제목이나 내용을 바꿔 보세요. 여기서는 연습 화면에만 반영됩니다.'],
   [
     '문서에서 원본을 찾아보세요',
-    '본문의 인용 번호나 아래에 연결된 파일 이름을 누르면 원본을 다시 읽을 수 있습니다.',
+    '아래 ‘주간 회의.txt’를 누르세요. 본문에 인용 번호가 있으면 그 번호로도 원본을 열 수 있습니다.',
   ],
 ]
 
@@ -56,10 +59,13 @@ type Props = {
   step: number
   jump: (step: number) => void
   guide: () => void
+  help: ReactNode
   close: () => void
   bring: () => void
+  exampleLabel: string
+  example: () => void
 }
-export function Tutorial({ step, jump, close, guide, bring }: Props) {
+export function Tutorial({ step, jump, close, guide, help, bring, exampleLabel, example }: Props) {
   const [over, setOver] = useState(false)
   const [error, setError] = useState('')
   const [source, setSource] = useState(memo)
@@ -67,18 +73,28 @@ export function Tutorial({ step, jump, close, guide, bring }: Props) {
   const [name, setName] = useState(title)
   const [body, setBody] = useState(draft)
   const heading = useRef<HTMLHeadingElement>(null)
+  const excerpt = useRef<HTMLDivElement>(null)
   const done = step === lessons.length
+  const valid = !!(name.trim() && body.trim())
+  const readingHelp = !!help
   const next = () => jump(step + 1)
   function restart() {
+    setError('')
     setName(title)
     setBody(draft)
     setShowSource(false)
     jump(0)
   }
   useLayoutEffect(() => {
-    heading.current?.focus({ preventScroll: true })
+    focusOnOpen(heading.current)
     heading.current?.closest('dialog')?.scrollTo(0, 0)
-  }, [step])
+  }, [step, readingHelp])
+  useLayoutEffect(() => {
+    if (showSource && step === 3 && !readingHelp) {
+      excerpt.current?.focus({ preventScroll: true })
+      excerpt.current?.parentElement?.scrollIntoView({ block: 'nearest' })
+    }
+  }, [showSource, step, readingHelp])
   // Only decode our bundled sample. Never accept a real file in practice mode.
   async function takeExample() {
     try {
@@ -90,6 +106,8 @@ export function Tutorial({ step, jump, close, guide, bring }: Props) {
       setError('예제를 읽지 못했습니다. 창을 닫고 다시 열어 주세요.')
     }
   }
+  // The practice state stays in memory while looking up a guide topic.
+  if (help) return help
   return (
     <section className="tutorial">
       <div className="help-top">
@@ -129,14 +147,20 @@ export function Tutorial({ step, jump, close, guide, bring }: Props) {
             <strong>{done ? '실습 완료' : step + 1 + ' / ' + lessons.length + '단계'}</strong>
             <span>예제 실습 · Codex 사용량 없음</span>
           </div>
-          <progress aria-label="실습 진행률" max={lessons.length} value={step} />
+          <progress
+            aria-label="현재 실습 단계"
+            max={lessons.length}
+            value={Math.min(step + 1, lessons.length)}
+          />
           <h3 ref={heading} tabIndex={-1}>
             {done ? '첫 위키 연습을 마쳤습니다' : instructions[step][0]}
           </h3>
           <p>
             {done
-              ? '원본에는 회의 기록이 남고, 위키 문서에는 편집한 내용이 남습니다. 실제 위키에서도 이 둘을 연결해 두면 언제든 근거를 확인할 수 있어요.'
-              : instructions[step][1]}
+              ? '연습 내용은 위키에 저장되지 않습니다.'
+              : step === 3 && showSource
+                ? '시간이 맞으면 ‘문서로 편집’을 누르세요.'
+                : instructions[step][1]}
           </p>
           <div className="lesson-example" key={step}>
             {step === 0 && (
@@ -211,12 +235,11 @@ export function Tutorial({ step, jump, close, guide, bring }: Props) {
                     </button>
                   </div>
                 </div>
-                <small>여기까지는 자료가 이 PC 안에만 있습니다.</small>
+                <small>아직 아무 자료도 전송하지 않았습니다.</small>
               </>
             )}
             {step === 2 && (
               <>
-                <b>보낼 자료를 확인하세요</b>
                 <details open>
                   <summary>{fileName}</summary>
                   <p>{source}</p>
@@ -226,7 +249,6 @@ export function Tutorial({ step, jump, close, guide, bring }: Props) {
                     Codex 실행 연습 <ArrowRight />
                   </button>
                 </div>
-                <small>이번에는 준비된 예시 답변을 보여 드립니다.</small>
               </>
             )}
             {step === 3 && (
@@ -234,9 +256,12 @@ export function Tutorial({ step, jump, close, guide, bring }: Props) {
                 <b>{title}</b>
                 <Prose body={draft} total={1} cite={() => setShowSource(!showSource)} />
                 {showSource && (
-                  <div className="memo-source">
+                  <div className="memo-source" ref={excerpt} tabIndex={-1}>
                     <b>[1] {fileName}</b>
-                    <p>{source}</p>
+                    <p>
+                      <mark>{time}</mark>
+                      {source.slice(time.length)}
+                    </p>
                   </div>
                 )}
                 <div className="row end">
@@ -248,7 +273,23 @@ export function Tutorial({ step, jump, close, guide, bring }: Props) {
               </>
             )}
             {step === 4 && (
-              <>
+              <form
+                className="lesson-editor"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (valid) next()
+                }}
+                onKeyDown={(e) => {
+                  if (
+                    !e.nativeEvent.isComposing &&
+                    (e.metaKey || e.ctrlKey) &&
+                    e.key.toLowerCase() === 's'
+                  ) {
+                    e.preventDefault()
+                    if (valid && !e.repeat) next()
+                  }
+                }}
+              >
                 <label>
                   문서 제목
                   <input value={name} maxLength={200} onChange={(e) => setName(e.target.value)} />
@@ -258,26 +299,18 @@ export function Tutorial({ step, jump, close, guide, bring }: Props) {
                   <textarea
                     value={body}
                     maxLength={2000}
-                    rows={5}
+                    rows={4}
                     onChange={(e) => setBody(e.target.value)}
                   />
                 </label>
                 <div className="line">
-                  <small>
-                    {name.trim() && body.trim()
-                      ? '창을 닫으면 진행한 단계만 기억합니다.'
-                      : '제목과 본문을 입력하세요.'}
-                  </small>
-                  <button
-                    className="primary practice-action"
-                    onClick={next}
-                    disabled={!name.trim() || !body.trim()}
-                  >
+                  <small>{valid ? '창을 닫으면 단계만 기억해요.' : '제목과 본문을 입력하세요.'}</small>
+                  <button className="primary practice-action" type="submit" disabled={!valid}>
                     <Check />
                     저장
                   </button>
                 </div>
-              </>
+              </form>
             )}
             {step === 5 && (
               <>
@@ -300,8 +333,8 @@ export function Tutorial({ step, jump, close, guide, bring }: Props) {
                   <p>{source}</p>
                 </div>
                 <p>
-                  이제 내 자료로 시작해 보세요. PDF·Excel·Word는 파일을 놓으면 바로 정리되고, 메모는
-                  텍스트로 입력할 수 있습니다.
+                  PDF·Excel·Word는 위키 문서로, 메모는 원본으로 저장됩니다. AI로 정리하려면 Codex에
+                  로그인하세요.
                 </p>
                 <div className="row end">
                   <button className="outline" onClick={close}>
@@ -311,6 +344,10 @@ export function Tutorial({ step, jump, close, guide, bring }: Props) {
                     <Upload />내 자료 가져오기
                   </button>
                 </div>
+                <button className="link lesson-sample" onClick={example}>
+                  <FolderOpen />
+                  {exampleLabel}
+                </button>
               </>
             )}
           </div>
