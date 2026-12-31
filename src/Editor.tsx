@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import {
@@ -12,10 +12,35 @@ import {
   Sparkles,
   Star,
   Trash2,
+  Heading2,
+  Bold,
+  Italic,
+  List,
+  ListChecks,
+  Quote,
+  Code,
+  Columns2,
+  Eye,
+  PenLine,
 } from 'lucide-react'
 import { date, download, type Doc, type Draft } from './core'
 
-export function Prose({ body }: { body: string }) {
+export function Prose({
+  body,
+  cite,
+  total = 0,
+  onSource,
+}: {
+  body: string
+  cite?: (n: number) => void
+  total?: number
+  onSource?: (id: string) => void
+}) {
+  const content = cite
+    ? body.replace(/\[(\d+)\](?!\()/g, (whole, n) =>
+        Number(n) > 0 && Number(n) <= total ? '[' + n + '](#cite-' + n + ')' : whole,
+      )
+    : body
   return (
     <div className="prose">
       <Markdown
@@ -24,7 +49,15 @@ export function Prose({ body }: { body: string }) {
         components={{
           img: ({ alt }) => <i>{alt || '외부 이미지'}</i>,
           a: ({ href, children }) =>
-            /^https?:\/\//i.test(href || '') ? (
+            cite && href?.startsWith('#cite-') ? (
+              <button className="citation" onClick={() => cite(Number(href.slice(6)))}>
+                {children}
+              </button>
+            ) : onSource && href?.startsWith('#source-') ? (
+              <button className="citation" onClick={() => onSource(href.slice(8))}>
+                {children}
+              </button>
+            ) : /^https?:\/\//i.test(href || '') ? (
               <a href={href} target="_blank" rel="noreferrer noopener">
                 {children}
               </a>
@@ -33,7 +66,7 @@ export function Prose({ body }: { body: string }) {
             ),
         }}
       >
-        {body}
+        {content}
       </Markdown>
     </div>
   )
@@ -55,12 +88,13 @@ export function Reader({
   save: (d: Doc) => void
   run: () => void
 }) {
+  const [limit, setLimit] = useState(80000)
   const links = doc.refs
     .map((id) => docs.find((d) => d.id === id && !d.trashed))
     .filter((d): d is Doc => !!d)
-    .concat(docs.filter((d) => !d.trashed && !doc.refs.includes(d.id) && d.refs.includes(doc.id)))
+  const backLinks = docs.filter((d) => !d.trashed && d.refs.includes(doc.id))
   return (
-    <article className="narrow">
+    <article className="reader pad">
       <div className="line tools">
         <button className="quiet" onClick={back}>
           <ArrowLeft /> 목록
@@ -120,17 +154,42 @@ export function Reader({
           </span>
         ))}
       </div>
-      {doc.kind === 'raw' ? <pre className="raw">{doc.body}</pre> : <Prose body={doc.body} />}
-      {!!links.length && (
-        <div className="refs">
-          <h3>연결된 문서</h3>
-          {links.map((d) => (
-            <button key={d.id} onClick={() => open(d)} className="quiet">
-              <Link2 />
-              {d.title}
-            </button>
-          ))}
-        </div>
+      {doc.kind === 'raw' ? (
+        <pre className="raw">{doc.body.slice(0, limit)}</pre>
+      ) : (
+        <Prose
+          body={doc.body.slice(0, limit)}
+          onSource={(id) => {
+            const d = links.find((d) => d.id === id)
+            if (d) open(d)
+          }}
+        />
+      )}
+      {doc.body.length > limit && (
+        <button className="outline" onClick={() => setLimit(limit + 80000)}>
+          더 읽기
+        </button>
+      )}
+      {(!!links.length || !!backLinks.length) && (
+        <section className="refs">
+          {[links, backLinks].map(
+            (group, i) =>
+              group.length > 0 && (
+                <div key={i}>
+                  <h3>
+                    {i ? '이 문서를 참조하는 문서' : '연결 문서 및 출처'} · {group.length}
+                  </h3>
+                  {group.map((d) => (
+                    <button key={d.id} className="quiet" onClick={() => open(d)}>
+                      <Link2 />
+                      {d.title}
+                      <small>{d.kind === 'wiki' ? '문서' : '원본'}</small>
+                    </button>
+                  ))}
+                </div>
+              ),
+          )}
+        </section>
       )}
     </article>
   )
@@ -152,8 +211,32 @@ export function Editor({
   const [title, setTitle] = useState(draft.title),
     [body, setBody] = useState(draft.body),
     [tags, setTags] = useState(draft.tags.join(', '))
-  const [preview, setPreview] = useState(false),
+  const [mode, setMode] = useState<'edit' | 'preview' | 'split'>('edit'),
     [refs, setRefs] = useState(draft.refs)
+  const text = useRef<HTMLTextAreaElement>(null)
+  const formats = [
+    ['제목', Heading2, '## ', ''],
+    ['굵게', Bold, '**', '**'],
+    ['기울임', Italic, '*', '*'],
+    ['목록', List, '- ', ''],
+    ['체크리스트', ListChecks, '- [ ] ', ''],
+    ['인용', Quote, '> ', ''],
+    ['코드', Code, '`', '`'],
+  ] as const
+  function format(before: string, after: string) {
+    const field = text.current
+    if (!field) return
+    let a = field.selectionStart,
+      b = field.selectionEnd
+    if (!after) a = body.lastIndexOf('\n', a - 1) + 1
+    const next = body.slice(0, a) + before + body.slice(a, b) + after + body.slice(b)
+    setBody(next)
+    dirty()
+    requestAnimationFrame(() => {
+      field.focus()
+      field.setSelectionRange(a + before.length, b + before.length)
+    })
+  }
   const [find, setFind] = useState('')
   const possible = docs.filter((d) => !d.trashed && d.id !== draft.id)
   function submit() {
@@ -170,7 +253,7 @@ export function Editor({
   }
   return (
     <div
-      className="narrow editor"
+      className="editor pad"
       onKeyDown={(e) => {
         if ((e.metaKey || e.ctrlKey) && e.key === 's') {
           e.preventDefault()
@@ -183,9 +266,20 @@ export function Editor({
           <ArrowLeft /> 취소
         </button>
         <div className="row">
-          <button className="quiet" onClick={() => setPreview(!preview)}>
-            {preview ? '편집으로' : '미리보기'}
-          </button>
+          <div className="seg">
+            <button aria-pressed={mode === 'edit'} onClick={() => setMode('edit')}>
+              <PenLine />
+              편집
+            </button>
+            <button aria-pressed={mode === 'split'} onClick={() => setMode('split')}>
+              <Columns2 />
+              분할
+            </button>
+            <button aria-pressed={mode === 'preview'} onClick={() => setMode('preview')}>
+              <Eye />
+              미리보기
+            </button>
+          </div>
           <button className="primary" disabled={!title.trim()} onClick={submit}>
             <Check /> 저장
           </button>
@@ -212,20 +306,38 @@ export function Editor({
           setTags(e.target.value)
         }}
       />
-      {preview ? (
-        <Prose body={body} />
-      ) : (
-        <textarea
-          className="writing"
-          aria-label="문서 본문"
-          placeholder="Markdown으로 자유롭게 작성하세요."
-          value={body}
-          onChange={(e) => {
-            dirty()
-            setBody(e.target.value)
-          }}
-        />
-      )}
+      <div className="line formatbar">
+        <div className="row">
+          {formats.map(([label, Icon, before, after]) => (
+            <button
+              key={label}
+              className="icon"
+              aria-label={label}
+              title={label}
+              disabled={mode === 'preview'}
+              onClick={() => format(before, after)}
+            >
+              <Icon />
+            </button>
+          ))}
+        </div>
+        <small>{body.length.toLocaleString()}자</small>
+      </div>
+      <div className={'writing ' + mode}>
+        {mode !== 'preview' && (
+          <textarea
+            ref={text}
+            aria-label="문서 본문"
+            placeholder="Markdown으로 자유롭게 작성하세요."
+            value={body}
+            onChange={(e) => {
+              dirty()
+              setBody(e.target.value)
+            }}
+          />
+        )}
+        {mode !== 'edit' && <Prose body={body} />}
+      </div>
       <details>
         <summary>연결 문서 및 출처 {refs.length}개</summary>
         <input

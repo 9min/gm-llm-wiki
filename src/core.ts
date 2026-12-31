@@ -31,18 +31,7 @@ export type Source = {
 }
 export type Result = { title: string; body: string; tags: string[] }
 export type Job = { skill: string; ids: string[]; question?: string; target?: string }
-export type Page =
-  | 'home'
-  | 'wiki'
-  | 'raw'
-  | 'stars'
-  | 'trash'
-  | 'settings'
-  | 'skill'
-  | 'read'
-  | 'edit'
-  | 'search'
-  | 'import'
+export type Page = 'home' | 'wiki' | 'raw' | 'stars' | 'trash' | 'settings' | 'graph' | 'read' | 'edit'
 export type Init = { workspaces: Space[]; skills: Skill[] }
 export const err = (e: unknown) => (e instanceof Error ? e.message : '요청을 처리하지 못했습니다.')
 export async function api<T>(route: string, data: unknown = {}, signal?: AbortSignal): Promise<T> {
